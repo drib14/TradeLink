@@ -3,7 +3,8 @@
 This guide details the complete production deployment procedure for the **University of Cebu TradeLink** ecosystem:
 - **Client Web App (Students)**: [Vercel](https://vercel.com)
 - **Admin Portal (Moderation Desk)**: [Vercel](https://vercel.com)
-- **Backend API & WebSockets Server**: [Render](https://render.com)
+- **Backend REST API**: [Vercel Serverless Functions](https://vercel.com)
+- **Realtime Socket.IO (optional)**: persistent Node.js host such as [Render](https://render.com) or Railway
 - **Production Database**: Managed Cloud MySQL 8.0 ([Aiven](https://aiven.io), [Railway](https://railway.app), or [TiDB Cloud](https://tidbcloud.com))
 
 ---
