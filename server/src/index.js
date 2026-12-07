@@ -43,20 +43,12 @@ app.use(
         imgSrc: ["'self'", "data:", "https://res.cloudinary.com", "https://images.unsplash.com"],
         connectSrc: ["'self'", "https://res.cloudinary.com", "wss:", "ws:"],
         fontSrc: ["'self'", "https://fonts.gstatic.com", "data:"],
-        objectSrc: ["'none'"],
+        objectSrc: ["'self'", "blob:"],
         baseUri: ["'self'"],
         formAction: ["'self'"],
-        frameAncestors: ["'none'"],
+        frameAncestors: ["'self'"],
         reportUri: '/api/csp-report',
         upgradeInsecureRequests: []
-      }
-    },
-    permissionsPolicy: {
-      features: {
-        camera: ["'self'"],
-        microphone: ["'none'"],
-        geolocation: ["'none'"],
-        payment: ["'none'"]
       }
     }
   })
@@ -71,6 +63,7 @@ app.use((req, res, next) => {
   res.setHeader('X-XSS-Protection', '0');
   res.setHeader('X-Download-Options', 'noopen');
   res.setHeader('X-Permitted-Cross-Domain-Policies', 'none');
+  res.setHeader('Permissions-Policy', 'camera=(self), microphone=(), geolocation=(), payment=()');
   if (env.isProduction) {
     res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   }

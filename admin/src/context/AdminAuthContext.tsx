@@ -76,14 +76,15 @@ export const AdminAuthProvider: React.FC<{ children: React.ReactNode }> = ({ chi
   }, []);
 
   const resetPassword = useCallback(async (email: string, code: string, newPassword: string): Promise<{ success: boolean; message: string }> => {
-    if (!code || code.length !== 4) {
-      return { success: false, message: 'Verification code must be 4 digits.' };
+    const cleanCode = (code || '').trim().replace(/\D/g, '');
+    if (cleanCode.length !== 6) {
+      return { success: false, message: 'Verification code must be 6 digits.' };
     }
-    if (!newPassword || newPassword.length < 6) {
-      return { success: false, message: 'Password must be at least 6 characters.' };
+    if (!newPassword || newPassword.length < 10) {
+      return { success: false, message: 'Admin password must be at least 10 characters.' };
     }
     try {
-      const result = await adminAuthService.resetPassword(email.trim(), code.trim(), newPassword);
+      const result = await adminAuthService.resetPassword(email.trim(), cleanCode, newPassword);
       return { success: true, message: result.message };
     } catch (err: any) {
       return { success: false, message: err?.message || 'Password reset failed.' };

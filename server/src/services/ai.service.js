@@ -190,7 +190,7 @@ Description: ${requestedItem?.description || 'N/A'}`;
       suggested_cash_top_up_php: 0,
       cash_top_up_payer: 'none',
       analysis: 'No automated fairness assessment is available. No conclusion has been reached.',
-      recommendation: 'Compare condition, authenticity, market value, and edition directly before agreeing.'
+      recommendation: 'Compare condition, authenticity, market value, and edition directly before agreeing.',
       fallback: true,
     };
   }

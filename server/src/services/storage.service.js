@@ -215,6 +215,7 @@ async function uploadBuffer(buffer, originalFilename = 'file.jpg', mimeType = 'i
   }
 
   const safeFolder = folders.includes(folder) ? folder : 'listings';
+  const isPrivateVerificationFolder = safeFolder === 'id-photos' || safeFolder === 'studyloads';
   const isStudyloadPdf = safeFolder === 'studyloads' && mimeType === 'application/pdf' && path.extname(originalFilename).toLowerCase() === '.pdf' && buffer.slice(0, 5).toString('ascii') === '%PDF-';
   if (safeFolder === 'studyloads' && !isStudyloadPdf) throw new Error('Studyload verification accepts PDF documents only.');
   let mediaType = isStudyloadPdf ? 'raw' : getMediaType(originalFilename, mimeType);
@@ -245,7 +246,8 @@ async function uploadBuffer(buffer, originalFilename = 'file.jpg', mimeType = 'i
         folder: `tradelink/${safeFolder}`,
         public_id: mediaType === 'raw' ? filename : uniqueId,
         resource_type: mediaType === 'raw' ? 'raw' : (mediaType === 'video' ? 'video' : 'image'),
-        ...(mediaType !== 'raw' && process.env.CLOUDINARY_MODERATION === 'true' ? { moderation: 'aws_rek' } : {}),
+        ...(isPrivateVerificationFolder ? { type: 'authenticated' } : {}),
+        ...(mediaType !== 'raw' && !isPrivateVerificationFolder && process.env.CLOUDINARY_MODERATION === 'true' ? { moderation: 'aws_rek' } : {}),
         ...(mediaType === 'raw' ? {} : { transformation: mediaType === 'video' ? [
           { quality: 'auto:eco', video_codec: 'auto' }
         ] : [
@@ -341,26 +343,174 @@ async function uploadBase64(dataUriOrBase64, folder = 'listings') {
 }
 
 /**
- * Helper to extract Cloudinary public ID from URL or key
+ * Parse Cloudinary asset metadata (publicId, resourceType, deliveryType, format) from URL or key
  */
-function extractCloudinaryPublicId(fileUrlOrKey) {
+function parseCloudinaryAsset(fileUrlOrKey) {
   if (!fileUrlOrKey || typeof fileUrlOrKey !== 'string') return null;
-  if (fileUrlOrKey.startsWith('tradelink/')) {
-    return fileUrlOrKey.replace(/\.[^/.]+$/, '');
+  const trimmed = fileUrlOrKey.trim();
+
+  if (trimmed.startsWith('tradelink/')) {
+    const isRaw = trimmed.toLowerCase().endsWith('.pdf') || trimmed.includes('/studyloads/');
+    const formatMatch = trimmed.match(/\.([a-zA-Z0-9]+)$/);
+    return {
+      publicId: isRaw ? trimmed : trimmed.replace(/\.[^/.]+$/, ''),
+      resourceType: isRaw ? 'raw' : 'image',
+      deliveryType: (trimmed.includes('/id-photos/') || trimmed.includes('/studyloads/')) ? 'authenticated' : 'upload',
+      format: formatMatch ? formatMatch[1].toLowerCase() : ''
+    };
   }
 
-  const match = fileUrlOrKey.match(/tradelink\/[^.\s?#]+/);
-  if (match) {
-    return match[0];
-  }
-
-  const parts = fileUrlOrKey.split('/upload/');
-  if (parts.length > 1) {
-    const afterUpload = parts[1].replace(/^v\d+\//, '');
-    return afterUpload.substring(0, afterUpload.lastIndexOf('.')) || afterUpload;
+  const urlMatch = trimmed.match(/\/(image|video|raw)\/(upload|authenticated|private)\/(?:s--[^/]+--\/)?(?:v\d+\/)?(.+?)(?:\?.*)?$/i);
+  if (urlMatch) {
+    const resourceType = urlMatch[1].toLowerCase();
+    const deliveryType = urlMatch[2].toLowerCase();
+    const tail = decodeURIComponent(urlMatch[3]);
+    const formatMatch = tail.match(/\.([a-zA-Z0-9]+)$/);
+    const format = formatMatch ? formatMatch[1].toLowerCase() : '';
+    const publicId = resourceType === 'raw' ? tail : tail.replace(/\.[^/.]+$/, '');
+    return { publicId, resourceType, deliveryType, format };
   }
 
   return null;
+}
+
+/**
+ * Helper to extract Cloudinary public ID from URL or key
+ */
+function extractCloudinaryPublicId(fileUrlOrKey) {
+  const parsed = parseCloudinaryAsset(fileUrlOrKey);
+  if (parsed) return parsed.publicId;
+  return null;
+}
+
+/**
+ * Check whether a file URL or storage key points to a PDF document
+ */
+function isPdfUrl(fileUrlOrKey) {
+  if (!fileUrlOrKey || typeof fileUrlOrKey !== 'string') return false;
+  const lower = fileUrlOrKey.toLowerCase();
+  return (
+    lower.includes('.pdf') ||
+    lower.startsWith('data:application/pdf') ||
+    lower.includes('format=pdf') ||
+    lower.includes('/raw/upload/') ||
+    lower.includes('/raw/authenticated/') ||
+    lower.includes('studyload')
+  );
+}
+
+/**
+ * Securely fetches a verification document (PDF or image) as a Buffer for server-authorized streaming.
+ * Uses Cloudinary signed private_download_url for raw/authenticated assets so PDFs never fail with 401 ACL errors.
+ */
+async function fetchDocumentBuffer(fileUrlOrKey) {
+  if (!fileUrlOrKey || typeof fileUrlOrKey !== 'string') {
+    throw new AppError('Document reference is missing.', 404);
+  }
+  const trimmed = fileUrlOrKey.trim();
+
+  // 1. Data URI
+  if (trimmed.startsWith('data:')) {
+    const match = trimmed.match(/^data:([^;]+);base64,(.+)$/i);
+    if (!match) throw new AppError('Invalid embedded document format.', 400);
+    return {
+      buffer: Buffer.from(match[2], 'base64'),
+      mimeType: match[1].toLowerCase(),
+      isPdf: match[1].toLowerCase() === 'application/pdf'
+    };
+  }
+
+  // 2. Local /uploads/ disk storage
+  if (trimmed.startsWith('/uploads/')) {
+    const rel = trimmed.replace(/^\/uploads\//, '');
+    const resolvedPath = path.resolve(uploadBase, rel);
+    if (!resolvedPath.startsWith(uploadBase + path.sep) || !fs.existsSync(resolvedPath)) {
+      throw new AppError('Requested document could not be found on storage.', 404);
+    }
+    const buffer = await fs.promises.readFile(resolvedPath);
+    const ext = path.extname(resolvedPath).toLowerCase();
+    const isPdf = ext === '.pdf' || buffer.slice(0, 5).toString('ascii') === '%PDF-';
+    const mimeMap = {
+      '.pdf': 'application/pdf',
+      '.jpg': 'image/jpeg',
+      '.jpeg': 'image/jpeg',
+      '.png': 'image/png',
+      '.webp': 'image/webp',
+      '.gif': 'image/gif'
+    };
+    return {
+      buffer,
+      mimeType: isPdf ? 'application/pdf' : (mimeMap[ext] || 'application/octet-stream'),
+      isPdf
+    };
+  }
+
+  // 3. Cloudinary asset (including raw PDFs and authenticated verification uploads)
+  if (trimmed.includes('res.cloudinary.com') || trimmed.startsWith('tradelink/')) {
+    const parsed = parseCloudinaryAsset(trimmed);
+    const isPdf = isPdfUrl(trimmed);
+
+    if (isCloudinaryConfigured() && parsed) {
+      const candidateUrls = [];
+      try {
+        const formatArg = parsed.resourceType === 'raw' ? '' : (parsed.format || 'webp');
+        candidateUrls.push(
+          cloudinary.utils.private_download_url(parsed.publicId, formatArg, {
+            resource_type: parsed.resourceType,
+            type: parsed.deliveryType,
+            expires_at: Math.floor(Date.now() / 1000) + 300
+          })
+        );
+        // Fallback across delivery types if legacy URL differs
+        if (parsed.deliveryType !== 'authenticated') {
+          candidateUrls.push(
+            cloudinary.utils.private_download_url(parsed.publicId, formatArg, {
+              resource_type: parsed.resourceType,
+              type: 'authenticated',
+              expires_at: Math.floor(Date.now() / 1000) + 300
+            })
+          );
+        }
+        if (parsed.deliveryType !== 'upload') {
+          candidateUrls.push(
+            cloudinary.utils.private_download_url(parsed.publicId, formatArg, {
+              resource_type: parsed.resourceType,
+              type: 'upload',
+              expires_at: Math.floor(Date.now() / 1000) + 300
+            })
+          );
+        }
+      } catch (err) {
+        logger.warn(`Failed to generate Cloudinary private download URL: ${err.message}`);
+      }
+
+      if (trimmed.startsWith('https://')) {
+        candidateUrls.push(trimmed);
+      }
+
+      for (const candidate of candidateUrls) {
+        try {
+          const resp = await fetch(candidate);
+          if (resp.ok) {
+            const arrayBuf = await resp.arrayBuffer();
+            const buffer = Buffer.from(arrayBuf);
+            const detectedPdf = isPdf || buffer.slice(0, 5).toString('ascii') === '%PDF-';
+            const respContentType = resp.headers.get('content-type') || '';
+            const mimeType = detectedPdf
+              ? 'application/pdf'
+              : (respContentType && !respContentType.includes('octet-stream') ? respContentType : 'image/jpeg');
+            return { buffer, mimeType, isPdf: detectedPdf };
+          }
+        } catch (_) {
+          // Try next candidate URL
+        }
+      }
+    }
+
+    throw new AppError('Could not retrieve verification document from cloud storage.', 502);
+  }
+
+  throw new AppError('Unsupported verification document URL.', 400);
 }
 
 /**
@@ -373,12 +523,11 @@ async function deleteFile(fileUrlOrKey) {
 
   if (isCloudinaryConfigured() && (fileUrlOrKey.includes('cloudinary') || fileUrlOrKey.includes('tradelink/'))) {
     try {
-      const publicId = extractCloudinaryPublicId(fileUrlOrKey);
-      if (publicId) {
-        const isRaw = fileUrlOrKey.includes('/raw/upload/');
-        const isVideo = Boolean(fileUrlOrKey.match(/\.(mp4|webm|mov|m4v)(\?.*)?$/i) || fileUrlOrKey.includes('/video/upload/'));
-        await cloudinary.uploader.destroy(publicId, {
-          resource_type: isRaw ? 'raw' : (isVideo ? 'video' : 'image'),
+      const parsed = parseCloudinaryAsset(fileUrlOrKey);
+      if (parsed && parsed.publicId) {
+        await cloudinary.uploader.destroy(parsed.publicId, {
+          resource_type: parsed.resourceType,
+          type: parsed.deliveryType,
           invalidate: true
         });
       }
@@ -390,7 +539,8 @@ async function deleteFile(fileUrlOrKey) {
 
   // Delete local file if it exists
   const localMatch = fileUrlOrKey.replace(/^\/uploads\//, '');
-  const localPath = path.join(uploadBase, localMatch);
+  const localPath = path.resolve(uploadBase, localMatch);
+  if (!localPath.startsWith(uploadBase + path.sep)) return;
   try {
     if (fs.existsSync(localPath)) {
       await fs.promises.unlink(localPath);
@@ -442,5 +592,8 @@ module.exports = {
   testCloudinaryConnection,
   validateMagicBytes,
   processImage,
-  extractCloudinaryPublicId
+  extractCloudinaryPublicId,
+  parseCloudinaryAsset,
+  isPdfUrl,
+  fetchDocumentBuffer
 };

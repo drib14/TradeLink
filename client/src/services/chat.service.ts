@@ -1,19 +1,14 @@
 // Chat, Swaps, and Transactions service
-import { api } from './api';
+import { api, uploadFile } from './api';
 import type { Conversation, Message, SwapOffer, Transaction } from '../types';
 
 export const chatService = {
   // Upload media (image or video) for chat attachments
   async uploadMedia(file: File): Promise<{ url: string; mediaType: 'image' | 'video' }> {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('folder', 'chat');
-
-    const res: any = await api.post('/upload', formData);
-    const data = res?.data || res;
+    const data = await uploadFile(file, 'chat');
     return {
       url: data?.url || '',
-      mediaType: data?.mediaType || (file.type.startsWith('video/') ? 'video' : 'image')
+      mediaType: file.type.startsWith('video/') ? 'video' : 'image'
     };
   },
 
