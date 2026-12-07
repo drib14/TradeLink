@@ -44,17 +44,21 @@ router.get('/upload/status', authenticate, asyncHandler(async (req, res) => {
   });
 }));
 
-// File / Media Upload endpoint (supports images and videos, streams directly to Cloudinary)
+// File / Media Upload endpoint (public marketplace, avatar, and chat media only)
+const PUBLIC_UPLOAD_FOLDERS = new Set(['listings', 'avatars', 'chat']);
 router.post('/upload', authenticate, checkUploadQuota, uploadLimiter, upload.array('image', 5), asyncHandler(async (req, res, next) => {
   const uploadedFiles = req.files && req.files.length > 0 ? req.files : (req.file ? [req.file] : []);
   if (uploadedFiles.length === 0) {
     return next(new AppError('No file uploaded.', 400));
   }
 
-  const folder = req.body.folder || req.query.folder || 'listings';
-  const hasPdf = uploadedFiles.some((file) => file.mimetype === 'application/pdf');
-  if (hasPdf && (folder !== 'studyloads' || uploadedFiles.some((file) => file.mimetype !== 'application/pdf'))) return next(new AppError('PDF files are accepted only for student studyload verification.', 400));
-  if (folder === 'studyloads' && uploadedFiles.some((file) => file.mimetype !== 'application/pdf')) return next(new AppError('Studyload verification accepts PDF documents only.', 400));
+  const folder = String(req.body.folder || req.query.folder || 'listings').trim();
+  if (!PUBLIC_UPLOAD_FOLDERS.has(folder)) {
+    return next(new AppError('Invalid upload folder. Verification documents must be uploaded through the student verification endpoint.', 400));
+  }
+  if (uploadedFiles.some((file) => file.mimetype === 'application/pdf')) {
+    return next(new AppError('PDF files are accepted only on the student verification upload endpoint.', 400));
+  }
   const uploadResults = await Promise.all(
     uploadedFiles.map((f) =>
       storageService.uploadBuffer(f.buffer, f.originalname, f.mimetype, folder)

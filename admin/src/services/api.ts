@@ -14,7 +14,7 @@ const getApiBaseUrl = () => {
   return '/api';
 };
 
-const API_BASE_URL = getApiBaseUrl();
+export const API_BASE_URL = getApiBaseUrl();
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
@@ -221,3 +221,65 @@ export const api = {
   patch: <T = any>(endpoint: string, body?: any) => request<T>('PATCH', endpoint, body),
   delete: <T = any>(endpoint: string, body?: any) => request<T>('DELETE', endpoint, body),
 };
+
+/**
+ * Fetch an admin-protected verification document (PDF or image) with Bearer auth
+ * and return an in-memory object URL so iframes and images work even when cloud raw PDF delivery is ACL-protected.
+ */
+export async function fetchAdminDocumentBlob(
+  urlOrPath: string
+): Promise<{ blobUrl: string; mimeType: string; isPdf: boolean }> {
+  const normalizedUrl = urlOrPath.startsWith('http://') || urlOrPath.startsWith('https://') || urlOrPath.startsWith('data:') || urlOrPath.startsWith('blob:')
+    ? urlOrPath
+    : (urlOrPath.startsWith('/api/')
+        ? `${API_BASE_URL}${urlOrPath.replace(/^\/api/, '')}`
+        : `${API_BASE_URL}${urlOrPath.startsWith('/') ? '' : '/'}${urlOrPath}`);
+
+  if (normalizedUrl.startsWith('data:') || normalizedUrl.startsWith('blob:')) {
+    return {
+      blobUrl: normalizedUrl,
+      mimeType: normalizedUrl.startsWith('data:application/pdf') ? 'application/pdf' : 'image/jpeg',
+      isPdf: normalizedUrl.startsWith('data:application/pdf')
+    };
+  }
+
+  const doFetch = async (token: string | null) => {
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+    return fetch(normalizedUrl, {
+      method: 'GET',
+      headers,
+      credentials: 'include',
+    });
+  };
+
+  let res = await doFetch(getAccessToken());
+  if (res.status === 401) {
+    const refreshed = await attemptTokenRefresh();
+    if (refreshed) {
+      res = await doFetch(refreshed);
+    }
+  }
+
+  if (!res.ok) {
+    let msg = `Failed to load document (${res.status})`;
+    try {
+      const errJson = await res.json();
+      if (errJson?.message) msg = errJson.message;
+    } catch {}
+    throw new Error(msg);
+  }
+
+  const rawBlob = await res.blob();
+  const headerMime = (res.headers.get('content-type') || rawBlob.type || '').toLowerCase();
+  const isPdf = headerMime.includes('pdf') || urlOrPath.toLowerCase().includes('.pdf') || urlOrPath.toLowerCase().includes('studyload');
+  const typedBlob = isPdf && !rawBlob.type.includes('pdf')
+    ? new Blob([rawBlob], { type: 'application/pdf' })
+    : rawBlob;
+
+  return {
+    blobUrl: URL.createObjectURL(typedBlob),
+    mimeType: isPdf ? 'application/pdf' : (headerMime || 'image/jpeg'),
+    isPdf
+  };
+}

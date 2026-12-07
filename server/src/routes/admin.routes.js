@@ -46,6 +46,7 @@ router.delete('/listings/:id', validateUUID('id'), adminController.deleteListing
 
 // Student Verifications
 router.get('/verifications', adminController.getVerifications);
+router.get('/verifications/:id/document/:slot', validateUUID('id'), adminController.streamVerificationDocument);
 router.patch('/verifications/:id/approve', validateUUID('id'), adminController.approveVerification);
 router.patch('/verifications/:id/reject', validateUUID('id'), adminController.rejectVerification);
 

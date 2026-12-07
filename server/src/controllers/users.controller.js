@@ -174,6 +174,43 @@ const scanStudentIdCard = asyncHandler(async (req, res, next) => {
 });
 
 /**
+ * Upload private student verification document (ID card photo or studyload PDF)
+ */
+const uploadVerificationDocument = asyncHandler(async (req, res, next) => {
+  const uploadedFiles = req.files && req.files.length > 0 ? req.files : (req.file ? [req.file] : []);
+  if (uploadedFiles.length === 0) {
+    return next(new AppError('No verification file uploaded.', 400));
+  }
+
+  const folder = String(req.body.folder || req.query.folder || 'id-photos').trim();
+  if (folder !== 'id-photos' && folder !== 'studyloads') {
+    return next(new AppError('Invalid verification document folder.', 400));
+  }
+
+  const file = uploadedFiles[0];
+  if (folder === 'studyloads' && file.mimetype !== 'application/pdf') {
+    return next(new AppError('Studyload verification accepts PDF documents only.', 400));
+  }
+  if (folder === 'id-photos' && !String(file.mimetype || '').startsWith('image/')) {
+    return next(new AppError('Student ID and selfie uploads accept image files only.', 400));
+  }
+
+  const result = await storageService.uploadBuffer(file.buffer, file.originalname, file.mimetype, folder);
+
+  res.status(201).json({
+    status: 'success',
+    data: {
+      url: result.url,
+      key: result.key,
+      filename: result.filename,
+      mediaType: result.mediaType || 'image',
+      size: result.size,
+      storage: result.storage
+    }
+  });
+});
+
+/**
  * Submit student ID verification request with Sharp image security validation and anti-duplicate hashing
  */
 const submitIdVerification = asyncHandler(async (req, res, next) => {
@@ -197,10 +234,18 @@ const submitIdVerification = asyncHandler(async (req, res, next) => {
   if (!sessionToken && !isStudyloadFallback && !selfiePhotoUrl) return next(new AppError('A live selfie session or an uploaded studyload PDF is required to continue verification.', 400));
   if (sessionToken && !selfiePhotoUrl) return next(new AppError('A live selfie is required for biometric verification.', 400));
   if (isStudyloadFallback) {
-    try {
-      const proofUrl = new URL(enrollmentProofUrl);
-      if (proofUrl.hostname !== 'res.cloudinary.com' || !proofUrl.pathname.includes('/raw/upload/') || !proofUrl.pathname.toLowerCase().endsWith('.pdf')) return next(new AppError('Please upload a valid PDF studyload using the TradeLink upload form.', 400));
-    } catch { return next(new AppError('Invalid studyload document URL.', 400)); }
+    const isLocalPdf = typeof enrollmentProofUrl === 'string' && enrollmentProofUrl.startsWith('/uploads/studyloads/') && enrollmentProofUrl.toLowerCase().endsWith('.pdf');
+    if (!isLocalPdf) {
+      try {
+        const proofUrl = new URL(enrollmentProofUrl);
+        const isCloudRaw = proofUrl.pathname.includes('/raw/upload/') || proofUrl.pathname.includes('/raw/authenticated/');
+        if (proofUrl.hostname !== 'res.cloudinary.com' || !isCloudRaw || !proofUrl.pathname.toLowerCase().endsWith('.pdf')) {
+          return next(new AppError('Please upload a valid PDF studyload using the TradeLink upload form.', 400));
+        }
+      } catch {
+        return next(new AppError('Invalid studyload document URL.', 400));
+      }
+    }
   }
 
   // Check if current user is already verified
@@ -210,7 +255,7 @@ const submitIdVerification = asyncHandler(async (req, res, next) => {
   }
 
   // Basic image data sanity check
-  const isDataUrl = (str) => typeof str === 'string' && (str.startsWith('data:image/') || str.startsWith('http'));
+  const isDataUrl = (str) => typeof str === 'string' && (str.startsWith('data:image/') || str.startsWith('http') || str.startsWith('/uploads/'));
   if (!isDataUrl(rawIdPhoto)) {
     return next(new AppError('Invalid student ID card photo format. Please upload a clear JPEG, PNG, or WebP photo.', 400));
   }
@@ -651,13 +696,155 @@ const getUserAnalytics = asyncHandler(async (req, res, next) => {
   });
 });
 
+/**
+ * RA 10173 Right to Access / Data Portability:
+ * Export the authenticated student's own personal profile, listings, swaps, and transaction records.
+ */
+const exportMyData = asyncHandler(async (req, res) => {
+  const userId = req.user.id;
+  const [userRow, listings, verificationHistory, transactions, swaps, reviewsWritten, reviewsReceived] = await Promise.all([
+    db('users').where({ id: userId }).first(),
+    db('listings').where({ seller_id: userId }).orderBy('created_at', 'desc'),
+    db('verification_requests')
+      .where({ user_id: userId })
+      .select('id', 'student_id_number', 'status', 'verification_method', 'rejection_reason', 'created_at', 'reviewed_at')
+      .orderBy('created_at', 'desc'),
+    db('transactions')
+      .where(function () {
+        this.where('buyer_id', userId).orWhere('seller_id', userId);
+      })
+      .select('id', 'reference_no', 'listing_id', 'buyer_id', 'seller_id', 'trade_mode', 'amount', 'payment_method', 'status', 'created_at', 'completed_at')
+      .orderBy('created_at', 'desc'),
+    db('swap_offers')
+      .where(function () {
+        this.where('proposer_id', userId).orWhere('receiver_id', userId);
+      })
+      .orderBy('created_at', 'desc')
+      .catch(() => []),
+    db('reviews').where({ reviewer_id: userId }).orderBy('created_at', 'desc').catch(() => []),
+    db('reviews').where({ target_user_id: userId }).orderBy('created_at', 'desc').catch(() => [])
+  ]);
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      exportedAt: new Date().toISOString(),
+      legalBasis: 'Republic Act No. 10173 (Philippine Data Privacy Act of 2012) - Data Subject Access Request',
+      account: serializeUser(userRow, { isSelf: true }),
+      listings: listings.map((l) => serializeListing(l)),
+      verificationHistory,
+      transactions,
+      swaps,
+      reviewsWritten,
+      reviewsReceived
+    }
+  });
+});
+
+/**
+ * RA 10173 Right to Erasure / Account Deactivation:
+ * Requires current password verification. Purges verification documents, avatar, and active listings.
+ * If the account has completed/historical transactions, anonymizes personal identifiers instead of breaking ledger integrity.
+ */
+const deleteMyAccount = asyncHandler(async (req, res, next) => {
+  const bcrypt = require('bcryptjs');
+  const { password } = req.body || {};
+
+  if (!password || typeof password !== 'string') {
+    return next(new AppError('Please enter your current password to confirm account deletion.', 400));
+  }
+
+  const user = await db('users').where({ id: req.user.id }).first();
+  if (!user) {
+    return next(new AppError('Account not found.', 404));
+  }
+
+  const isMatch = await bcrypt.compare(password, user.password_hash);
+  if (!isMatch) {
+    return next(new AppError('Incorrect password. Account deletion cancelled.', 401));
+  }
+
+  // Delete stored private verification media & avatar from cloud/local storage
+  const verifs = await db('verification_requests').where({ user_id: user.id }).catch(() => []);
+  for (const v of verifs) {
+    if (v.id_photo_url) await storageService.deleteFile(v.id_photo_url);
+    if (v.selfie_photo_url && v.selfie_photo_url !== v.id_photo_url) {
+      await storageService.deleteFile(v.selfie_photo_url);
+    }
+  }
+  if (user.id_photo_url) await storageService.deleteFile(user.id_photo_url);
+  if (user.avatar_url) await storageService.deleteFile(user.avatar_url);
+
+  const userListings = await db('listings').where({ seller_id: user.id }).select('id');
+  const listingIds = userListings.map((l) => l.id);
+  if (listingIds.length > 0) {
+    const media = await db('listing_media').whereIn('listing_id', listingIds).catch(() => []);
+    for (const m of media) {
+      await storageService.deleteFile(m.media_url);
+    }
+  }
+
+  const relatedTx = await db('transactions')
+    .where(function () {
+      this.where('buyer_id', user.id).orWhere('seller_id', user.id);
+    })
+    .first();
+
+  await db.transaction(async (trx) => {
+    await trx('verification_requests').where({ user_id: user.id }).delete().catch(() => {});
+
+    if (relatedTx) {
+      // Preserve transaction ledger integrity while anonymizing PII and locking credentials
+      const anonSuffix = require('crypto').randomUUID().slice(0, 8);
+      if (listingIds.length > 0) {
+        await trx('listing_media').whereIn('listing_id', listingIds).delete().catch(() => {});
+        await trx('listings').whereIn('id', listingIds).update({
+          status: 'deleted',
+          updated_at: new Date()
+        });
+      }
+      await trx('users').where({ id: user.id }).update({
+        name: 'Deleted Student Account',
+        email: `deleted_${anonSuffix}@removed.local`,
+        student_id: `DEL_${anonSuffix}`,
+        avatar_url: null,
+        id_photo_url: null,
+        bio: '',
+        is_verified: false,
+        is_banned: true,
+        ban_reason: 'Account deleted by student user under Data Privacy Act request',
+        refresh_token_hash: null,
+        reset_code_hash: null,
+        token_version: (user.token_version || 1) + 1,
+        updated_at: new Date()
+      });
+    } else {
+      if (listingIds.length > 0) {
+        await trx('listing_media').whereIn('listing_id', listingIds).delete().catch(() => {});
+        await trx('flagged_listings').whereIn('listing_id', listingIds).delete().catch(() => {});
+        await trx('listings').whereIn('id', listingIds).delete();
+      }
+      await trx('users').where({ id: user.id }).delete();
+    }
+  });
+
+  res.clearCookie('refreshToken', { path: '/api' });
+  res.status(200).json({
+    status: 'success',
+    message: 'Your TradeLink account and private verification documents have been removed.'
+  });
+});
+
 module.exports = {
   getUserProfile,
   updateProfile,
+  uploadVerificationDocument,
   getVerificationSession,
   getVerificationStatus,
   scanStudentIdCard,
   submitIdVerification,
   getUserReviews,
-  getUserAnalytics
+  getUserAnalytics,
+  exportMyData,
+  deleteMyAccount
 };

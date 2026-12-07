@@ -401,7 +401,11 @@ export async function uploadFile(
   }
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', `${API_BASE_URL}/upload`);
+    const uploadEndpoint =
+      folder === 'id-photos' || folder === 'studyloads'
+        ? `${API_BASE_URL}/users/me/verification-upload`
+        : `${API_BASE_URL}/upload`;
+    xhr.open('POST', uploadEndpoint);
     xhr.withCredentials = true;
     Object.entries(headers).forEach(([key, value]) => xhr.setRequestHeader(key, value));
     xhr.upload.onprogress = (event) => {

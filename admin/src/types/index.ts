@@ -237,6 +237,8 @@ export interface VerificationRequest {
   college?: string;
   idCardImageUrl: string;
   selfiePhotoUrl?: string;
+  idDocumentIsPdf?: boolean;
+  secondaryDocumentIsPdf?: boolean;
   status: 'pending' | 'approved' | 'rejected';
   confidenceScore?: number;
   isSuspicious?: boolean;

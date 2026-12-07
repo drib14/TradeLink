@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useAdmin } from '../context/AdminContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useToast } from '../components/common/Toast';
+import { fetchAdminDocumentBlob } from '../services/api';
 import { VerificationRequest, User, Listing, TradeDispute, Campus } from '../types';
 import {
   ShieldAlert,
@@ -70,7 +71,8 @@ function resolveDocumentUrl(url: string | null | undefined): string {
   return normalizedPath;
 }
 
-function isPdfDocument(url: string | null | undefined): boolean {
+function isPdfDocument(url: string | null | undefined, explicitFlag?: boolean): boolean {
+  if (explicitFlag) return true;
   if (!url) return false;
   const lower = url.toLowerCase();
   return (
@@ -78,9 +80,65 @@ function isPdfDocument(url: string | null | undefined): boolean {
     lower.startsWith('data:application/pdf') ||
     lower.includes('format=pdf') ||
     lower.includes('/raw/upload/') ||
+    lower.includes('/raw/authenticated/') ||
     lower.includes('studyload')
   );
 }
+
+/**
+ * Authenticated thumbnail image loader for protected verification photos.
+ */
+const AdminSecureThumbnail: React.FC<{ src: string; alt: string; style?: React.CSSProperties }> = ({ src, alt, style }) => {
+  const [resolvedUrl, setResolvedUrl] = useState<string>('');
+  const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    let createdBlobUrl: string | null = null;
+
+    if (!src) return;
+    if (src.startsWith('http://') || src.startsWith('https://') || src.startsWith('data:') || src.startsWith('blob:')) {
+      setResolvedUrl(src);
+      setFailed(false);
+      return;
+    }
+
+    setFailed(false);
+    fetchAdminDocumentBlob(src)
+      .then(({ blobUrl }) => {
+        if (!active) {
+          if (blobUrl.startsWith('blob:')) URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        if (blobUrl.startsWith('blob:')) createdBlobUrl = blobUrl;
+        setResolvedUrl(blobUrl);
+      })
+      .catch(() => {
+        if (active) setFailed(true);
+      });
+
+    return () => {
+      active = false;
+      if (createdBlobUrl) URL.revokeObjectURL(createdBlobUrl);
+    };
+  }, [src]);
+
+  if (failed) {
+    return (
+      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94A3B8', fontSize: '0.72rem', backgroundColor: '#1E293B' }}>
+        Click to inspect document
+      </div>
+    );
+  }
+  if (!resolvedUrl) {
+    return (
+      <div style={{ width: '100%', height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#94A3B8', fontSize: '0.72rem', backgroundColor: '#1E293B' }}>
+        Loading preview...
+      </div>
+    );
+  }
+  return <img src={resolvedUrl} alt={alt} style={style} />;
+};
 
 interface AdminDashboardProps {
   onNavigate: (view: string, param?: any) => void;
@@ -172,7 +230,51 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
   const [auditSearch, setAuditSearch] = useState<string>('');
 
   // Modals state
-  const [inspectedImage, setInspectedImage] = useState<string | null>(null);
+  const [inspectedDoc, setInspectedDoc] = useState<{ url: string; isPdf: boolean; label?: string } | null>(null);
+  const [inspectedBlobUrl, setInspectedBlobUrl] = useState<string>('');
+  const [inspectedIsPdf, setInspectedIsPdf] = useState<boolean>(false);
+  const [inspectedLoading, setInspectedLoading] = useState<boolean>(false);
+  const [inspectedError, setInspectedError] = useState<string | null>(null);
+  const [inspectedReloadKey, setInspectedReloadKey] = useState<number>(0);
+
+  useEffect(() => {
+    if (!inspectedDoc) {
+      setInspectedBlobUrl('');
+      setInspectedError(null);
+      setInspectedLoading(false);
+      return;
+    }
+
+    let active = true;
+    let objectUrlToRevoke: string | null = null;
+    setInspectedLoading(true);
+    setInspectedError(null);
+    setInspectedBlobUrl('');
+    setInspectedIsPdf(inspectedDoc.isPdf);
+
+    fetchAdminDocumentBlob(inspectedDoc.url)
+      .then(({ blobUrl, isPdf }) => {
+        if (!active) {
+          if (blobUrl.startsWith('blob:')) URL.revokeObjectURL(blobUrl);
+          return;
+        }
+        if (blobUrl.startsWith('blob:')) objectUrlToRevoke = blobUrl;
+        setInspectedBlobUrl(blobUrl);
+        setInspectedIsPdf(inspectedDoc.isPdf || isPdf);
+        setInspectedLoading(false);
+      })
+      .catch((err: any) => {
+        if (active) {
+          setInspectedError(err?.message || 'Unable to load verification document.');
+          setInspectedLoading(false);
+        }
+      });
+
+    return () => {
+      active = false;
+      if (objectUrlToRevoke) URL.revokeObjectURL(objectUrlToRevoke);
+    };
+  }, [inspectedDoc, inspectedReloadKey]);
   const [banModalUser, setBanModalUser] = useState<User | null>(null);
   const [banReasonInput, setBanReasonInput] = useState('');
   const [rejectReqModal, setRejectReqModal] = useState<VerificationRequest | null>(null);
@@ -1290,7 +1392,13 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
                   <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.5rem' }}>
                     {req.idCardImageUrl && req.idCardImageUrl !== req.selfiePhotoUrl && (
                       <div
-                        onClick={() => setInspectedImage(req.idCardImageUrl)}
+                        onClick={() =>
+                          setInspectedDoc({
+                            url: req.idCardImageUrl,
+                            isPdf: isPdfDocument(req.idCardImageUrl, req.idDocumentIsPdf),
+                            label: `${req.userName} — Student ID`
+                          })
+                        }
                         style={{
                           height: '130px',
                           borderRadius: '8px',
@@ -1300,14 +1408,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
                           cursor: 'pointer'
                         }}
                       >
-                        {isPdfDocument(req.idCardImageUrl) ? (
+                        {isPdfDocument(req.idCardImageUrl, req.idDocumentIsPdf) ? (
                           <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', color: '#FFFFFF', backgroundColor: '#1E293B', padding: '0.5rem', textAlign: 'center' }}>
                             <FileText size={30} color="#38BDF8" />
                             <span style={{ fontSize: '0.74rem', fontWeight: 700 }}>Click to preview PDF</span>
                             <span style={{ fontSize: '0.62rem', color: '#94A3B8' }}>Student ID Document</span>
                           </div>
                         ) : (
-                          <img src={resolveDocumentUrl(req.idCardImageUrl)} alt="Student ID Document" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          <AdminSecureThumbnail src={req.idCardImageUrl} alt="Student ID Document" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         )}
                         <div
                           style={{
@@ -1322,14 +1430,20 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
                             fontWeight: 700
                           }}
                         >
-                          {isPdfDocument(req.idCardImageUrl) ? 'ID Document (PDF)' : 'ID Photo'}
+                          {isPdfDocument(req.idCardImageUrl, req.idDocumentIsPdf) ? 'ID Document (PDF)' : 'ID Photo'}
                         </div>
                       </div>
                     )}
 
                     {req.selfiePhotoUrl && (
                       <div
-                        onClick={() => setInspectedImage(req.selfiePhotoUrl)}
+                        onClick={() =>
+                          setInspectedDoc({
+                            url: req.selfiePhotoUrl!,
+                            isPdf: req.verificationMethod === 'studyload_manual_kyc' || isPdfDocument(req.selfiePhotoUrl, req.secondaryDocumentIsPdf),
+                            label: `${req.userName} — ${req.verificationMethod === 'studyload_manual_kyc' || isPdfDocument(req.selfiePhotoUrl, req.secondaryDocumentIsPdf) ? 'Studyload PDF' : 'Live Selfie'}`
+                          })
+                        }
                         style={{
                           height: '130px',
                           borderRadius: '8px',
@@ -1339,14 +1453,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
                           cursor: 'pointer'
                         }}
                       >
-                        {req.verificationMethod === 'studyload_manual_kyc' || isPdfDocument(req.selfiePhotoUrl) ? (
+                        {req.verificationMethod === 'studyload_manual_kyc' || isPdfDocument(req.selfiePhotoUrl, req.secondaryDocumentIsPdf) ? (
                           <div style={{ width: '100%', height: '100%', display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: '0.4rem', color: '#FFFFFF', backgroundColor: '#1E293B', padding: '0.5rem', textAlign: 'center' }}>
                             <FileText size={30} color="#38BDF8" />
                             <span style={{ fontSize: '0.76rem', fontWeight: 700 }}>Click to preview studyload PDF</span>
                             <span style={{ fontSize: '0.62rem', color: '#94A3B8' }}>Official Assessment Form</span>
                           </div>
                         ) : (
-                          <img src={resolveDocumentUrl(req.selfiePhotoUrl)} alt="Student live selfie" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          <AdminSecureThumbnail src={req.selfiePhotoUrl} alt="Student live selfie" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         )}
                         <div
                           style={{
@@ -1361,7 +1475,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
                             fontWeight: 700
                           }}
                         >
-                          {req.verificationMethod === 'studyload_manual_kyc' || isPdfDocument(req.selfiePhotoUrl) ? 'Studyload Document (PDF)' : 'Live Selfie'}
+                          {req.verificationMethod === 'studyload_manual_kyc' || isPdfDocument(req.selfiePhotoUrl, req.secondaryDocumentIsPdf) ? 'Studyload Document (PDF)' : 'Live Selfie'}
                         </div>
                       </div>
                     )}
@@ -2819,38 +2933,40 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
       {/* =========================================================================
           MODALS: FULL-SCREEN ID PHOTO & PDF DOCUMENT VIEWER
           ========================================================================= */}
-      {inspectedImage && (() => {
-        const docUrl = resolveDocumentUrl(inspectedImage);
-        const isPdf = isPdfDocument(inspectedImage);
+      {inspectedDoc && (() => {
+        const docUrl = inspectedBlobUrl;
+        const isPdf = inspectedIsPdf;
         return (
           <div
             style={{ position: 'fixed', inset: 0, backgroundColor: 'rgba(0, 0, 0, 0.88)', backdropFilter: 'blur(8px)', zIndex: 4000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: '1rem' }}
-            onClick={() => setInspectedImage(null)}
+            onClick={() => setInspectedDoc(null)}
           >
             <div
-              style={{ position: 'relative', maxWidth: isPdf ? '900px' : '720px', width: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', backgroundColor: '#0F172A', borderRadius: '16px', overflow: 'hidden', border: '1px solid #334155', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}
+              style={{ position: 'relative', maxWidth: isPdf ? '920px' : '740px', width: '100%', maxHeight: '90vh', display: 'flex', flexDirection: 'column', backgroundColor: '#0F172A', borderRadius: '16px', overflow: 'hidden', border: '1px solid #334155', boxShadow: '0 25px 50px -12px rgba(0,0,0,0.5)' }}
               onClick={(e) => e.stopPropagation()}
             >
               {/* Header toolbar */}
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem 1rem', borderBottom: '1px solid #1E293B', backgroundColor: '#1E293B' }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '0.75rem 1rem', borderBottom: '1px solid #1E293B', backgroundColor: '#1E293B', gap: '0.5rem', flexWrap: 'wrap' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#FFFFFF', fontSize: '0.88rem', fontWeight: 700 }}>
                   <FileText size={18} color="#38BDF8" />
-                  <span>{isPdf ? 'Student Studyload / PDF Document' : 'Student Verification Image Inspection'}</span>
+                  <span>{inspectedDoc.label || (isPdf ? 'Student Studyload / PDF Document' : 'Student Verification Image Inspection')}</span>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
-                  <a
-                    href={docUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#0284C7', color: '#FFFFFF', padding: '0.35rem 0.75rem', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 700, textDecoration: 'none' }}
-                  >
-                    <ExternalLink size={13} />
-                    <span>Open in New Tab</span>
-                  </a>
-                  {isPdf && (
+                  {docUrl && (
                     <a
                       href={docUrl}
-                      download="student_document.pdf"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#0284C7', color: '#FFFFFF', padding: '0.35rem 0.75rem', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 700, textDecoration: 'none' }}
+                    >
+                      <ExternalLink size={13} />
+                      <span>Open in New Tab</span>
+                    </a>
+                  )}
+                  {isPdf && docUrl && (
+                    <a
+                      href={docUrl}
+                      download="student_studyload.pdf"
                       style={{ display: 'inline-flex', alignItems: 'center', gap: '0.3rem', backgroundColor: '#334155', color: '#FFFFFF', padding: '0.35rem 0.75rem', borderRadius: '6px', fontSize: '0.74rem', fontWeight: 700, textDecoration: 'none' }}
                     >
                       <Download size={13} />
@@ -2858,7 +2974,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
                     </a>
                   )}
                   <button
-                    onClick={() => setInspectedImage(null)}
+                    onClick={() => setInspectedDoc(null)}
                     style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: '28px', height: '28px', borderRadius: '6px', backgroundColor: '#334155', color: '#FFFFFF', border: 'none', cursor: 'pointer' }}
                     title="Close viewer"
                   >
@@ -2868,13 +2984,35 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
               </div>
 
               {/* Document / Image Content Body */}
-              <div style={{ flex: 1, maxHeight: 'calc(90vh - 110px)', overflowY: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#020617', padding: isPdf ? '0' : '1rem' }}>
-                {isPdf ? (
-                  <iframe
-                    src={docUrl}
-                    title="PDF Document Preview"
+              <div style={{ flex: 1, minHeight: isPdf ? '70vh' : '320px', maxHeight: 'calc(90vh - 110px)', overflowY: 'auto', display: 'flex', alignItems: 'center', justifyContent: 'center', backgroundColor: '#020617', padding: isPdf ? '0' : '1rem' }}>
+                {inspectedLoading ? (
+                  <div style={{ color: '#CBD5E1', fontSize: '0.9rem', fontWeight: 600, padding: '2rem', textAlign: 'center' }}>
+                    Loading encrypted verification document...
+                  </div>
+                ) : inspectedError ? (
+                  <div style={{ color: '#FCA5A5', fontSize: '0.88rem', padding: '2rem', textAlign: 'center', display: 'flex', flexDirection: 'column', gap: '0.85rem', alignItems: 'center' }}>
+                    <AlertTriangle size={28} color="#EF4444" />
+                    <span>{inspectedError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setInspectedReloadKey((k) => k + 1)}
+                      style={{ backgroundColor: '#0284C7', color: '#FFFFFF', border: 'none', borderRadius: '8px', padding: '0.45rem 1rem', fontWeight: 700, cursor: 'pointer', fontSize: '0.8rem' }}
+                    >
+                      Retry Loading Document
+                    </button>
+                  </div>
+                ) : isPdf ? (
+                  <object
+                    data={docUrl}
+                    type="application/pdf"
                     style={{ width: '100%', height: '75vh', border: 'none', backgroundColor: '#FFFFFF' }}
-                  />
+                  >
+                    <iframe
+                      src={docUrl}
+                      title="PDF Document Preview"
+                      style={{ width: '100%', height: '75vh', border: 'none', backgroundColor: '#FFFFFF' }}
+                    />
+                  </object>
                 ) : (
                   <img
                     src={docUrl}
@@ -2887,7 +3025,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
               {/* Footer */}
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', padding: '0.6rem 1rem', borderTop: '1px solid #1E293B', backgroundColor: '#0F172A' }}>
                 <button
-                  onClick={() => setInspectedImage(null)}
+                  onClick={() => setInspectedDoc(null)}
                   style={{ backgroundColor: '#FFFFFF', color: '#0F172A', padding: '0.4rem 1.1rem', borderRadius: '9999px', fontSize: '0.8rem', fontWeight: 800, border: 'none', cursor: 'pointer' }}
                 >
                   Close Viewer

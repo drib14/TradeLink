@@ -2,6 +2,7 @@ const db = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const asyncHandler = require('../../utils/asyncHandler');
 const emailService = require('../../services/email.service');
+const storageService = require('../../services/storage.service');
 
 async function logAdminAction(adminUser, action, targetType, targetId, details, req) {
   const ip = req?.headers ? (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || '127.0.0.1') : '127.0.0.1';
@@ -72,6 +73,12 @@ const getVerifications = asyncHandler(async (req, res) => {
       }
     } catch {}
 
+    const rawIdUrl = r.id_photo_url || r.id_card_image_url || '';
+    const rawSelfieUrl = r.selfie_photo_url || '';
+    const hasSecondary = Boolean(rawSelfieUrl && rawSelfieUrl !== rawIdUrl);
+    const idDocumentIsPdf = storageService.isPdfUrl(rawIdUrl);
+    const secondaryDocumentIsPdf = hasSecondary && (storageService.isPdfUrl(rawSelfieUrl) || r.verification_method === 'studyload_manual_kyc');
+
     return {
       id: r.id,
       userId: r.user_id,
@@ -81,8 +88,10 @@ const getVerifications = asyncHandler(async (req, res) => {
       campus: r.user_campus || 'UC Main',
       department: r.user_department || r.user_college || 'General Student',
       college: r.user_department || r.user_college || 'General Student',
-      idCardImageUrl: r.id_photo_url || r.id_card_image_url || '',
-      selfiePhotoUrl: r.selfie_photo_url || null,
+      idCardImageUrl: rawIdUrl ? `/api/admin/verifications/${r.id}/document/id` : '',
+      selfiePhotoUrl: hasSecondary ? `/api/admin/verifications/${r.id}/document/selfie` : null,
+      idDocumentIsPdf,
+      secondaryDocumentIsPdf,
       status: r.status,
       confidenceScore: r.confidence_score ?? (r.status === 'approved' ? 95 : 70),
       isSuspicious: Boolean(r.is_suspicious),
@@ -104,6 +113,48 @@ const getVerifications = asyncHandler(async (req, res) => {
       limit: parsedLimit
     }
   });
+});
+
+/**
+ * Stream a student verification document (ID photo, selfie, or studyload PDF)
+ * strictly to authenticated administrators with audit logging and inline PDF headers.
+ */
+const streamVerificationDocument = asyncHandler(async (req, res, next) => {
+  const { id, slot } = req.params;
+  if (slot !== 'id' && slot !== 'selfie') {
+    return next(new AppError('Invalid verification document slot.', 400));
+  }
+
+  const verif = await db('verification_requests').where({ id }).first();
+  if (!verif) {
+    return next(new AppError('Verification request not found.', 404));
+  }
+
+  const targetUrl = slot === 'id' ? (verif.id_photo_url || verif.id_card_image_url) : verif.selfie_photo_url;
+  if (!targetUrl) {
+    return next(new AppError('Requested verification document was not submitted.', 404));
+  }
+
+  const { buffer, mimeType, isPdf } = await storageService.fetchDocumentBuffer(targetUrl);
+  const ext = isPdf ? 'pdf' : (mimeType.split('/')[1]?.replace('jpeg', 'jpg') || 'jpg');
+  const isDownload = req.query.download === '1' || req.query.download === 'true';
+
+  await logAdminAction(
+    req.user,
+    'Viewed Verification Document',
+    'verification',
+    id,
+    `Accessed ${slot === 'id' ? 'ID document' : (isPdf ? 'studyload PDF' : 'selfie')} for student verification`,
+    req
+  );
+
+  res.setHeader('Content-Type', isPdf ? 'application/pdf' : mimeType);
+  res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="tradelink_verif_${slot}.${ext}"`);
+  res.setHeader('Cache-Control', 'private, no-store, max-age=0');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'self' https://tradelink-admin.vercel.app http://localhost:5174");
+  return res.status(200).send(buffer);
 });
 
 /**
@@ -185,6 +236,7 @@ const rejectVerification = asyncHandler(async (req, res, next) => {
 
 module.exports = {
   getVerifications,
+  streamVerificationDocument,
   approveVerification,
   rejectVerification,
   logAdminAction

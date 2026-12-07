@@ -6,7 +6,9 @@ const { requireStudent } = require('../middleware/rbac');
 const decodeParams = require('../middleware/decodeParams');
 const validate = require('../middleware/validate');
 const validateUUID = require('../middleware/validateUUID');
-const { userReviewsLimiter, verificationLimiter } = require('../middleware/rateLimiter');
+const upload = require('../middleware/upload');
+const { checkUploadQuota } = require('../middleware/uploadQuota');
+const { userReviewsLimiter, verificationLimiter, uploadLimiter } = require('../middleware/rateLimiter');
 const { updateProfileSchema } = require('../validations/auth.validation');
 
 decodeParams.bindRouter(router);
@@ -15,10 +17,25 @@ decodeParams.bindRouter(router);
 router.patch('/me', authenticate, requireStudent, validate(updateProfileSchema), usersController.updateProfile);
 router.patch('/profile', authenticate, requireStudent, validate(updateProfileSchema), usersController.updateProfile);
 
+// RA 10173 Data Subject Rights: Personal data export and account deletion
+router.get('/me/export', authenticate, requireStudent, usersController.exportMyData);
+router.delete('/me', authenticate, requireStudent, usersController.deleteMyAccount);
+
 router.get('/me/analytics', authenticate, usersController.getUserAnalytics);
 router.get('/me/verification-session', authenticate, requireStudent, usersController.getVerificationSession);
 router.get('/verification-session', authenticate, requireStudent, usersController.getVerificationSession);
 router.get('/me/verification-status', authenticate, usersController.getVerificationStatus);
+
+// Dedicated private verification document upload (ID card photos & studyload PDFs)
+router.post(
+  '/me/verification-upload',
+  authenticate,
+  requireStudent,
+  checkUploadQuota,
+  uploadLimiter,
+  upload.array('image', 1),
+  usersController.uploadVerificationDocument
+);
 
 // Real-time student ID card OCR scanning
 router.post('/me/scan-id', authenticate, requireStudent, verificationLimiter, usersController.scanStudentIdCard);
