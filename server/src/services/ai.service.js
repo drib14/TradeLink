@@ -118,7 +118,8 @@ Description: ${description || 'N/A'}
 
     const result = await callGroqChat({ systemPrompt, userPrompt });
     return {
-      approved: typeof result.approved === 'boolean' ? result.approved : true,
+      // Fail closed: an incomplete or malformed model response must never publish a listing.
+      approved: typeof result.approved === 'boolean' ? result.approved : false,
       flag_reasons: Array.isArray(result.flag_reasons) ? result.flag_reasons : [],
       risk_score: typeof result.risk_score === 'number' ? result.risk_score : 0,
       suggested_category: result.suggested_category || category || 'General',
@@ -127,14 +128,16 @@ Description: ${description || 'N/A'}
     };
   } catch (error) {
     logger.error('[AI Service] Listing moderation error:', error.message);
-    // Non-blocking fallback: allow listing with cautionary flag if error
+    // Fail closed: moderation is unavailable, so the caller must hold the listing
+    // for human review instead of treating an outage as an approval.
     return {
-      approved: true,
-      flag_reasons: [],
-      risk_score: 0,
+      approved: false,
+      flag_reasons: ['Automated moderation unavailable; manual review required.'],
+      risk_score: 100,
       suggested_category: category || 'General',
       suggested_department: 'General',
-      moderation_notes: 'Automated scan bypassed due to service latency.',
+      moderation_notes: 'Not assessed. Do not publish until a human moderator reviews it.',
+      moderation_status: 'pending_review',
       fallback: true,
     };
   }
@@ -179,14 +182,15 @@ Description: ${requestedItem?.description || 'N/A'}`;
   } catch (error) {
     logger.error('[AI Service] Barter fairness error:', error.message);
     return {
-      fair: true,
-      fairness_score: 50,
+      // No AI result is not evidence that a proposed barter is fair.
+      fair: false,
+      fairness_score: 0,
       offered_item_valuation_php: 0,
       requested_item_valuation_php: 0,
       suggested_cash_top_up_php: 0,
       cash_top_up_payer: 'none',
-      analysis: 'Fair trade analysis is currently operating in offline mode.',
-      recommendation: 'Compare the condition and textbook edition directly with the trader.',
+      analysis: 'No automated fairness assessment is available. No conclusion has been reached.',
+      recommendation: 'Compare condition, authenticity, market value, and edition directly before agreeing.'
       fallback: true,
     };
   }
@@ -280,25 +284,11 @@ Return JSON in this EXACT structure:
   } catch (error) {
     logger.error('[AI Service] Safe meetup error:', error.message);
     return {
-      recommended_locations: [
-        {
-          name: 'Main Campus Guard Desk / Security Lobby',
-          campus: sellerCampus || 'UC Main',
-          landmark: 'Ground Floor Main Gates',
-          safety_rating: 'High',
-          best_hours: '8:00 AM - 6:00 PM',
-        },
-        {
-          name: 'Student Center / Canteen Area',
-          campus: sellerCampus || 'UC Main',
-          landmark: 'Central Food Court',
-          safety_rating: 'High',
-          best_hours: '9:00 AM - 5:00 PM',
-        },
-      ],
+      // Never invent campus facilities, opening hours, or a safety rating on outage.
+      recommended_locations: [],
       time_assessment: {
-        is_within_campus_hours: true,
-        advice: 'Meet strictly during active campus daylight hours under guard visibility.',
+        is_within_campus_hours: false,
+        advice: 'Campus location and operating hours could not be verified. Contact the campus directly and choose a busy, public, staffed location during its confirmed operating hours.',
       },
       safety_precautions: [
         'Inspect item condition thoroughly before sharing verification handshake code.',
@@ -316,8 +306,8 @@ Return JSON in this EXACT structure:
  */
 async function summarizeDispute({ transaction, messages, disputeReason }) {
   try {
-    const systemPrompt = `You are the Neutral Grievance Arbitrator for University of Cebu TradeLink Administration.
-Analyze student transaction disputes impartially. Focus strictly on documented facts, timestamps, and adherence to platform rules.
+    const systemPrompt = `You are an administrative case-summarization assistant for TradeLink.
+You are NOT an arbitrator, investigator, lawyer, or decision-maker. Do not decide who is right, determine liability, promise refunds, or recommend sanctions. Summarize only the documented information neutrally, identify missing evidence, and explicitly defer every outcome to an authorized human reviewer.
 
 Return JSON in this EXACT structure:
 {
@@ -326,7 +316,7 @@ Return JSON in this EXACT structure:
   "seller_position": string,
   "sentiment_level": "Calm" | "Frustrated" | "Hostile" | "Unresponsive",
   "policy_violations_detected": string[],
-  "recommended_resolution": string // Concrete decision for UC admin: Refund, Enforce Handshake, Warning, or Mediation Call
+  "recommended_resolution": string // Must state that a human administrator must review and decide; do not prescribe an outcome
 }`;
 
     const userPrompt = `Transaction Info:
@@ -352,7 +342,7 @@ ${Array.isArray(messages) ? messages.map(m => `[${m.sender_name || m.sender_id |
       seller_position: 'Pending administrative statement review.',
       sentiment_level: 'Frustrated',
       policy_violations_detected: [],
-      recommended_resolution: 'Schedule direct in-person inspection at UC Student Affairs Office.',
+      recommended_resolution: 'Human administrator review required. AI could not assess the evidence and has made no finding or recommendation.',
       fallback: true,
     };
   }

@@ -51,13 +51,13 @@ export const TermsPrivacyPage: React.FC<TermsPrivacyPageProps> = ({ onNavigate, 
           <ChevronLeft size={16} /> Back to Home
         </button>
         <div style={{ display: 'flex', alignItems: 'center', gap: '0.4rem', color: 'var(--uc-blue)', fontSize: '0.8rem', fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
-          <Scale size={15} /> University of Cebu Governance & Policies
+          <Scale size={15} /> TradeLink Community Policies
         </div>
         <h1 style={{ fontSize: '2.1rem', fontWeight: 900, color: 'var(--text-primary)', marginTop: '0.25rem', fontFamily: 'var(--font-display)' }}>
           TradeLink Community Standards & Policies
         </h1>
         <p style={{ fontSize: '0.9rem', color: 'var(--text-secondary)', lineHeight: 1.6, marginTop: '0.35rem' }}>
-          Official terms of service, academic honor code, safe campus trade regulations, and data privacy safeguards compliant with Republic Act No. 10173.
+          Community rules, privacy information, and meetup safety guidance. This page is informational and does not certify legal compliance or imply University of Cebu endorsement.
         </p>
       </div>
 
@@ -115,7 +115,7 @@ export const TermsPrivacyPage: React.FC<TermsPrivacyPageProps> = ({ onNavigate, 
               <li>Stolen University property or laboratory instruments.</li>
             </ul>
             <p style={{ fontSize: '0.82rem', color: 'var(--accent-red)', fontWeight: 700, marginTop: '0.65rem' }}>
-              Violation triggers immediate account termination and formal referral to the University Student Affairs Office (SAO) and College Dean.
+              Violations may result in content removal, account restrictions, or referral to appropriate authorities when legally required and properly authorized. TradeLink does not claim authority to impose university disciplinary sanctions.
             </p>
           </div>
 
@@ -124,7 +124,7 @@ export const TermsPrivacyPage: React.FC<TermsPrivacyPageProps> = ({ onNavigate, 
               <ShieldCheck size={20} /> 2. In-Person Settlement & Review Integrity
             </h3>
             <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-              All exchanges must occur in-person at designated campus security checkpoints. The seller marks the order completed only after both parties have inspected the item and confirmed payment. Buyers can then leave honest product ratings and reviews.
+              Where practical, arrange exchanges in a public place chosen by both parties. TradeLink does not control or supervise in-person exchanges unless a specific written arrangement says otherwise. The seller marks the order completed only after both parties have inspected the item and confirmed payment. Buyers can then leave honest product ratings and reviews.
             </p>
             <div style={{ backgroundColor: 'var(--bg-subtle)', padding: '0.85rem', borderRadius: '8px', marginTop: '0.65rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
               <strong>Review Farming Prohibited:</strong> Submitting fake or manipulated reviews to artificially inflate item ratings or mislead student buyers is strictly forbidden and subject to account suspension.
@@ -172,9 +172,9 @@ export const TermsPrivacyPage: React.FC<TermsPrivacyPageProps> = ({ onNavigate, 
             </h4>
             <ul style={{ paddingLeft: '1.25rem', fontSize: '0.84rem', color: 'var(--text-secondary)', lineHeight: 1.65 }}>
               <li><strong>Student Credentials:</strong> Official Student ID number, full name, university or personal email, campus affiliation, and course or department.</li>
-              <li><strong>Verification Media:</strong> Clear photo of official UC Student ID card and proof of enrollment (Certificate of Registration / Study Load) submitted securely for campus KYC validation and verification badge approval.</li>
+              <li><strong>Verification Media:</strong> A student ID image and/or proof of enrollment may be requested for student verification. Before submitting, review the purpose, access, storage location, retention period, and deletion process described by the operator.</li>
               <li><strong>Transaction & Meetup Records:</strong> Item listings, agreed meetup checkpoints, order completions, and product reviews.</li>
-              <li><strong>Communications:</strong> Encrypted in-app peer-to-peer chat messages exchanged regarding listings and trade coordination.</li>
+              <li><strong>Communications:</strong> In-app messages and transaction coordination records. Do not send passwords, full payment credentials, or unnecessary sensitive personal information in chat.</li>
             </ul>
           </div>
 
@@ -197,7 +197,7 @@ export const TermsPrivacyPage: React.FC<TermsPrivacyPageProps> = ({ onNavigate, 
               <EyeOff size={18} color="var(--uc-blue)" /> 3. Data Storage, Confidentiality & Non-Disclosure
             </h4>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-              We do <strong>not</strong> sell, rent, monetize, or disclose student personal data to any external advertising networks, marketers, or third parties. Verification documents are accessible solely to authorized campus administrators for the sole purpose of confirming enrollment and safeguarding the student community from external fraudulent actors.
+              TradeLink may use hosting, storage, email, analytics, and AI service providers to operate the platform. The operator must maintain an accurate, current list of providers and disclose the relevant data categories, purposes, locations, safeguards, and retention terms. Do not assume that uploaded verification media is private or accessible only to university personnel; the operator must verify and enforce those controls in production.
             </p>
           </div>
 
@@ -206,7 +206,7 @@ export const TermsPrivacyPage: React.FC<TermsPrivacyPageProps> = ({ onNavigate, 
               <Mail size={18} color="#B45309" /> 4. Your Rights as a Data Subject & Inquiries
             </h4>
             <p style={{ fontSize: '0.85rem', color: 'var(--text-secondary)', lineHeight: 1.65 }}>
-              Under RA 10173, you have the right to access your stored data, rectify inaccurate records, or request account deactivation and removal upon graduation. For privacy requests or questions, contact our student data desk:
+              Under RA 10173, you have the right to access your stored data, rectify inaccurate records, or request account deactivation and removal upon graduation. For privacy requests or questions, contact the TradeLink operator using the published support channel. Before public launch, the operator must publish its legal identity, a monitored privacy contact, and the contact details of its designated Data Protection Officer where required.
             </p>
             <div style={{ marginTop: '0.5rem', display: 'inline-flex', alignItems: 'center', gap: '0.45rem', backgroundColor: 'var(--bg-subtle)', padding: '0.5rem 0.85rem', borderRadius: '6px', fontSize: '0.82rem', fontWeight: 700, color: 'var(--uc-blue)' }}>
               <Mail size={14} /> uc.tradelink@gmail.com
@@ -226,7 +226,7 @@ export const TermsPrivacyPage: React.FC<TermsPrivacyPageProps> = ({ onNavigate, 
               Daytime Public Meetup Guidelines
             </h3>
             <p style={{ fontSize: '0.85rem', color: '#78350F', lineHeight: 1.6, marginTop: '0.35rem' }}>
-              All transactions arranged through TradeLink should take place in public, student-accessible locations between <strong>7:00 AM and 6:30 PM</strong>. Buyers and sellers freely decide and agree on their meetup point (e.g. campus library, canteen, or nearby public hubs). Never agree to meet in unmonitored off-campus alleys, private boarding houses, or secluded spots.
+              Arrange exchanges in busy, public, well-lit places during hours independently confirmed with the venue. Suggested campus locations are not a guarantee of access, staffing, security, or university approval. Never assume a location is open or monitored based on an AI recommendation.
             </p>
           </div>
 
