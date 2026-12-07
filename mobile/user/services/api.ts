@@ -2,9 +2,15 @@ import { Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as SecureStore from 'expo-secure-store';
 
-// In Android emulator localhost is 10.0.2.2, for iOS simulator or web it's localhost
-const DEFAULT_HOST = Platform.OS === 'android' ? 'http://10.0.2.2:3001/api' : 'http://localhost:3001/api';
-export const API_BASE_URL = process.env.EXPO_PUBLIC_API_URL || DEFAULT_HOST;
+// Development emulator addresses differ by platform. A release build must
+// never silently point at localhost, which refers to the user's own device.
+const DEVELOPMENT_HOST = Platform.OS === 'android'
+  ? 'http://10.0.2.2:3001/api'
+  : 'http://localhost:3001/api';
+const PRODUCTION_API_URL = 'https://tradelink-backend.vercel.app/api';
+export const API_BASE_URL =
+  process.env.EXPO_PUBLIC_API_URL ||
+  (__DEV__ ? DEVELOPMENT_HOST : PRODUCTION_API_URL);
 
 const ACCESS_TOKEN_KEY = 'tradelink_mobile_access_token';
 const REFRESH_TOKEN_KEY = 'tradelink_mobile_refresh_token';

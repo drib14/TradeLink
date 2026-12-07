@@ -1,22 +1,21 @@
 // Centralized HTTP client for TradeLink API
 // Handles auth token injection, refresh, and error normalization
+const PRODUCTION_BACKEND_ORIGIN = 'https://tradelink-backend.vercel.app';
+
 const getApiBaseUrl = () => {
-  const envUrl = import.meta.env.VITE_API_BASE_URL;
-  if (envUrl && envUrl.trim() !== '') {
-    return envUrl.trim().replace(/\/+$/, '');
-  }
-  if (typeof window !== 'undefined' && window.location.hostname) {
-    if (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') {
-      // Use the Vite dev-server proxy so browser requests stay same-origin.
-      return '/api';
-    }
-    // Fallback in live browser context: relative /api or same-origin API
+  const envUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+
+  // On Vercel, use the same-origin rewrite so auth cookies stay first-party.
+  if (import.meta.env.PROD && typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
     return '/api';
   }
-  return 'http://localhost:3001/api';
+
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  if (import.meta.env.PROD) return `${PRODUCTION_BACKEND_ORIGIN}/api`;
+  return '/api';
 };
 
-const API_BASE_URL = getApiBaseUrl();
+export const API_BASE_URL = getApiBaseUrl();
 
 type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 

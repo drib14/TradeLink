@@ -1,5 +1,6 @@
 // useApi hook — tries API first, falls back to seed data when backend is unreachable
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { API_BASE_URL } from '../services/api';
 
 interface UseApiResult<T> {
   data: T;
@@ -63,13 +64,12 @@ export function useApi<T>(
 // Standalone offline check
 export async function isBackendReachable(): Promise<boolean> {
   try {
-    // Match the centralized API client: use the same-origin /api route so
-    // local requests pass through Vite's proxy instead of bypassing it.
-    const configuredBaseUrl = import.meta.env.VITE_API_BASE_URL?.trim();
-    const baseUrl = configuredBaseUrl
-      ? configuredBaseUrl.replace(/\/+$/, '')
-      : '/api';
-    const res = await fetch(`${baseUrl}/health`, { method: 'GET' });
+    // Use the exact same API origin as all other web requests.
+    const res = await fetch(`${API_BASE_URL}/health`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    });
     return res.ok;
   } catch {
     return false;

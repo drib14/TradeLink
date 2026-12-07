@@ -12,11 +12,12 @@ This guide details the complete production deployment procedure for the **Univer
 
 ```mermaid
 graph TD
-    Client["Student Web App (Vercel)<br/>https://uc-tradelink.vercel.app"] -->|REST / HTTPS| VercelAPI["TradeLink API Server (Vercel)<br/>https://tradelink-backend.vercel.app"]
-    Admin["Admin Portal (Vercel)<br/>https://tradelink-admin.vercel.app"] -->|REST / HTTPS| VercelAPI
-    VercelAPI -->|SSL Encrypted Pool (4000/3306)| DB[(Managed MySQL 8.0 / TiDB Cloud<br/>gateway01.ap-southeast-1...)]
-    VercelAPI -->|SMTP (Port 465 SSL)| Gmail["Gmail SMTP<br/>uc.tradelink@gmail.com"]
-    VercelAPI -->|Direct Uploads SDK| Cloudinary["Cloudinary CDN<br/>Images & Biometrics"]
+    Client["Student Web App (Vercel)<br/>https://uc-tradelink.vercel.app"] -->|Same-origin /api rewrite| VercelAPI["TradeLink REST API<br/>https://tradelink-backend.vercel.app"]
+    Admin["Admin Portal (Vercel)<br/>https://tradelink-admin.vercel.app"] -->|Same-origin /api rewrite| VercelAPI
+    Client -.->|Optional realtime| Socket["Persistent Node.js Socket.IO host"]
+    VercelAPI -->|TLS| DB[(Managed MySQL / TiDB Cloud)]
+    VercelAPI -->|SMTP| Gmail["Email provider"]
+    VercelAPI -->|Media SDK| Cloudinary["Cloudinary storage"]
 ```
 
 ---
@@ -108,12 +109,12 @@ Under **Settings** → **Environment Variables**:
 
 | Variable | Value |
 |---|---|
-| `VITE_API_BASE_URL` | `https://tradelink-backend.vercel.app/api` |
-| `VITE_SOCKET_URL` | `https://tradelink-backend.vercel.app` |
+| `VITE_API_BASE_URL` | `/api` |
+| `VITE_SOCKET_URL` | Do not set to the Vercel serverless API. Set only to a persistent Socket.IO host (optional). |
 | `VITE_ADMIN_URL` | `https://tradelink-admin.vercel.app` |
 | `VITE_CLIENT_URL` | `https://uc-tradelink.vercel.app` |
 
-Click **Save** and trigger a **Redeploy** to ensure the build embeds the new Vercel server URL.
+Set `VITE_API_BASE_URL=/api` (or leave it unset). The Vercel rewrite in `client/vercel.json` forwards API requests to the backend while keeping browser cookies same-origin. Do not set the backend's absolute `*.vercel.app` URL in the browser app: cross-site refresh cookies may be blocked by browser privacy controls. Save and redeploy after changing environment variables.
 
 ---
 
@@ -128,40 +129,26 @@ Under **Settings** → **Environment Variables**:
 
 | Variable | Value |
 |---|---|
-| `VITE_API_BASE_URL` | `https://tradelink-backend.vercel.app/api` |
+| `VITE_API_BASE_URL` | `/api` |
 | `VITE_CLIENT_URL` | `https://uc-tradelink.vercel.app` |
 | `VITE_ADMIN_URL` | `https://tradelink-admin.vercel.app` |
 
-Click **Save** and trigger a **Redeploy**.
+Set `VITE_API_BASE_URL=/api` (or leave it unset). The Vercel rewrite in `admin/vercel.json` forwards API requests to the backend while keeping browser cookies same-origin. Save and redeploy after changing environment variables.
 
 ---
 
-## 🔄 5. Decommissioning Render & Final Coordination
+## 🔄 5. Realtime Socket.IO Deployment (Optional)
 
-Once your `tradelink-server` Vercel deployment is active:
+The REST API is deployed as Vercel Serverless Functions. Serverless functions do not provide the persistent connection lifecycle required by Socket.IO. The frontend intentionally disables realtime sockets when it detects a Vercel serverless host.
 
-1. **Verify Vercel Server Health**:
-   Visit `https://<your-server-domain>.vercel.app/api/health` — it should return:
-   ```json
-   { "status": "ok" }
-   ```
-2. **Update Server CORS Whitelist**:
-   In your `tradelink-server` Vercel project **Settings** → **Environment Variables**:
-   - `CLIENT_URL`: `https://<your-client-domain>.vercel.app`
-   - `ADMIN_URL`: `https://<your-admin-domain>.vercel.app`
-   - `APP_URL`: `https://<your-client-domain>.vercel.app`
-   - `ADMIN_APP_URL`: `https://<your-admin-domain>.vercel.app`
-   Trigger a Redeploy of the server to apply the updated CORS origins.
-3. **Shutdown / Decommission Render**:
-   - Log in to your [Render Dashboard](https://dashboard.render.com).
-   - Click on your `tradelink-api` service.
-   - Navigate to **Settings** (left sidebar).
-   - Scroll to the bottom of the page:
-     - Click **Suspend Service** (pauses the service immediately so no resources or spin-up time is consumed), OR
-     - Click **Delete Service** (permanently deletes the Render service).
-   - Render is now completely decommissioned, and your entire TradeLink architecture (Client, Admin, Server) runs 100% on Vercel!
+If live chat typing/read notifications and instant push events are required:
+1. Deploy the same `server` Node.js application to a persistent host (Render, Railway, or a VPS) using `npm install` and `npm start`.
+2. Configure the persistent service's database and secrets using the same server environment variable names.
+3. Set `VITE_SOCKET_URL` in the student web Vercel project to the persistent host's HTTPS origin (without `/api`).
+4. Set the backend `CLIENT_URL` and `ADMIN_URL` to the exact production frontend origins.
+5. Redeploy the frontend and persistent backend, then verify the Socket.IO handshake in browser developer tools.
 
----
+Do not set `VITE_SOCKET_URL` to `https://tradelink-backend.vercel.app`; the frontend detects that Vercel serverless host and deliberately refuses the connection. REST chat endpoints remain available independently.
 
 ## 📧 7. Dynamic Email Link Architecture
 

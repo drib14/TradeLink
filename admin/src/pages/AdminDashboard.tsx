@@ -64,9 +64,10 @@ function resolveDocumentUrl(url: string | null | undefined): string {
   if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:') || url.startsWith('blob:')) {
     return url;
   }
-  const apiBase = import.meta.env.VITE_API_BASE_URL || 'http://localhost:3000/api';
-  const serverOrigin = apiBase.replace(/\/api\/?$/, '');
-  return `${serverOrigin}${url.startsWith('/') ? '' : '/'}${url}`;
+  // Relative upload paths are served through the same-origin Vercel rewrite.
+  // Never fall back to localhost in a production admin browser.
+  const normalizedPath = url.startsWith('/') ? url : `/${url}`;
+  return normalizedPath;
 }
 
 function isPdfDocument(url: string | null | undefined): boolean {

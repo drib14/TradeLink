@@ -1,12 +1,16 @@
 // Admin Portal API Client
+const PRODUCTION_BACKEND_ORIGIN = 'https://tradelink-backend.vercel.app';
+
 const getApiBaseUrl = () => {
-  const envUrl = import.meta.env.VITE_API_BASE_URL;
-  if (envUrl && envUrl.trim() !== '') {
-    return envUrl.trim().replace(/\/+$/, '');
+  const envUrl = import.meta.env.VITE_API_BASE_URL?.trim();
+
+  // Keep browser authentication cookies first-party on Vercel via /api rewrite.
+  if (import.meta.env.PROD && typeof window !== 'undefined' && window.location.hostname.endsWith('.vercel.app')) {
+    return '/api';
   }
-  // Use the same-origin API path by default. Production deployments must
-  // configure VITE_API_BASE_URL in their build environment when API hosting
-  // is on a separate domain; API URLs are public, credentials are not.
+
+  if (envUrl) return envUrl.replace(/\/+$/, '');
+  if (import.meta.env.PROD) return `${PRODUCTION_BACKEND_ORIGIN}/api`;
   return '/api';
 };
 

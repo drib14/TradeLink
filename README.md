@@ -65,7 +65,7 @@ Copy the examples to local, untracked environment files:
 
 Set your local MySQL credentials and strong development secrets in `server/.env`. Set `PORT=3001` there unless you need another port.
 
-The client and admin apps should use `VITE_API_BASE_URL=/api`. Their Vite proxy reads the backend `HOST` and `PORT` from `server/.env`; set `VITE_API_PROXY_TARGET` in the relevant frontend `.env` only if you need to override that target.
+The client and admin apps use `VITE_API_BASE_URL=/api`. In production, the Vercel rewrite files in `client/vercel.json` and `admin/vercel.json` forward same-origin `/api/*` requests to `https://tradelink-backend.vercel.app`. Keep the browser API base relative (`/api`) so refresh cookies remain first-party. Locally, the Vite proxy reads the backend `HOST` and `PORT` from `server/.env`; set `VITE_API_PROXY_TARGET` only when you need to override that local target.
 
 **Never put database credentials, JWT secrets, email passwords, Cloudinary secrets, or provider API keys in client/admin `.env` files or in any variable prefixed with `VITE_`.** Vite exposes `VITE_` values to the browser. Keep all secrets in `server/.env`.
 
