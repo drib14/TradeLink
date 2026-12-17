@@ -47,7 +47,7 @@ const AdminAuthGate: React.FC = () => {
     try {
       const res = await forgotPassword(forgotEmail.trim());
       if (res.success) {
-        showToast('Code Dispatched', 'A 4-digit reset code has been sent directly to your administrator email.', 'success');
+        showToast('Code Dispatched', 'If this administrator account exists, a 6-digit verification code has been dispatched (created admins recover via uc.tradelink@gmail.com).', 'success');
         setForgotStep('reset');
       } else {
         showToast('Failed', res.message, 'error');
@@ -237,7 +237,7 @@ const AdminAuthGate: React.FC = () => {
             {forgotStep === 'request' ? (
               <form onSubmit={handleRequestResetCode} autoComplete="off" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <p style={{ fontSize: '0.82rem', color: '#64748B', margin: 0, lineHeight: 1.5 }}>
-                  Enter your registered administrator email address. A 6-digit verification code will be sent directly to your inbox.
+                  Enter your registered administrator email address. A 6-digit verification code will be sent directly to the root administrator inbox — for created admin accounts, recovery codes are sent to <strong>uc.tradelink@gmail.com</strong>.
                 </p>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#334155', marginBottom: '0.35rem' }}>
@@ -274,7 +274,7 @@ const AdminAuthGate: React.FC = () => {
             ) : (
               <form onSubmit={handleCompletePasswordReset} autoComplete="off" style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
                 <p style={{ fontSize: '0.82rem', color: '#64748B', margin: 0, lineHeight: 1.5 }}>
-                  Enter the 6-digit code sent to <strong>{forgotEmail}</strong> and your new password.
+                  Enter the 6-digit code dispatched for <strong>{forgotEmail}</strong> (check <strong>uc.tradelink@gmail.com</strong> if this is a created admin account) and set your new password.
                 </p>
                 <div>
                   <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 700, color: '#334155', marginBottom: '0.35rem' }}>

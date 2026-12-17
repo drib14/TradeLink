@@ -1,8 +1,9 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useAdmin } from '../context/AdminContext';
 import { useAdminAuth } from '../context/AdminAuthContext';
 import { useToast } from '../components/common/Toast';
 import { fetchAdminDocumentBlob } from '../services/api';
+import { adminService } from '../services/admin.service';
 import { VerificationRequest, User, Listing, TradeDispute, Campus } from '../types';
 import {
   ShieldAlert,
@@ -29,10 +30,12 @@ import {
   Award,
   AlertCircle,
   Shield,
+  ShieldCheck,
   Receipt,
   Edit3,
   Clock,
   FileText,
+  FileSpreadsheet,
   Building2,
   ExternalLink
 } from 'lucide-react';
@@ -45,6 +48,9 @@ import { TradeLinkIcon } from '../components/common/TradeLinkIcon';
 import { AdminAnalyticsGraphs } from '../components/dashboard/AdminAnalyticsGraphs';
 import { AdminVisitorAnalytics } from '../components/dashboard/AdminVisitorAnalytics';
 import { AdminEmailCampaigns } from '../components/dashboard/AdminEmailCampaigns';
+import { AdminModeration } from '../components/dashboard/AdminModeration';
+import { AdminReports } from '../components/dashboard/AdminReports';
+import { exportDashboardPdfReport } from '../utils/reportExporters';
 
 function formatRelativeTime(dateStr?: string) {
   if (!dateStr) return '';
@@ -168,6 +174,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
     resolveDispute,
     adjustUserTrustScore,
     allUsers,
+    adminAccounts = [],
     listings,
     flashRequests = [],
     wantedRequests = [],
@@ -185,11 +192,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
 
   const { adminUser: currentUser, isAdminAuthenticated: isAdmin, login, logout } = useAdminAuth();
   const { showToast } = useToast();
+  const dashboardPdfRef = useRef<HTMLDivElement>(null);
+  const [isExportingDashboardPdf, setIsExportingDashboardPdf] = useState(false);
 
   const [activeTab, setActiveTab] = useState<
     | 'overview'
     | 'verifications'
     | 'users'
+    | 'admins'
     | 'listings'
     | 'scanner'
     | 'disputes'
@@ -200,6 +210,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
     | 'meetups'
     | 'visitors'
     | 'email'
+    | 'reports'
     | 'audit'
   >('overview');
 
@@ -716,8 +727,33 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
     showToast('Export Successful', 'Downloaded audit compliance report as CSV.', 'success');
   };
 
-  // Filtered Users
+  // Export Executive Dashboard Report to PDF
+  const handleExportDashboardPdf = async () => {
+    setIsExportingDashboardPdf(true);
+    try {
+      const summary = await adminService.getSummaryReport();
+      await exportDashboardPdfReport({
+        summary,
+        chartsElement: dashboardPdfRef.current,
+        generatedBy: currentUser?.name || currentUser?.email || 'Administrator'
+      });
+      await adminService.auditReportExport({
+        reportType: 'dashboard',
+        format: 'pdf',
+        rowCount: summary.campusDistribution.length + summary.categoryDistribution.length,
+        filters: summary.filters
+      });
+      showToast('Dashboard PDF Exported', 'Downloaded formatted executive dashboard report (.pdf).', 'success');
+    } catch (err: any) {
+      showToast('Export Failed', err?.message || 'Unable to export Dashboard PDF.', 'error');
+    } finally {
+      setIsExportingDashboardPdf(false);
+    }
+  };
+
+  // Filtered Users (excluding admin accounts — handled on Admin Moderation page)
   const filteredUsers = allUsers.filter((u) => {
+    if (u.role === 'admin') return false;
     const matchesSearch =
       u.name.toLowerCase().includes(userSearch.toLowerCase()) ||
       u.studentId.toLowerCase().includes(userSearch.toLowerCase()) ||
@@ -820,12 +856,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
             { id: 'visitors', label: 'Visitor analytics', icon: <BarChart3 size={17} /> },
             { id: 'email', label: 'Email students', icon: <Mail size={17} /> },
             { id: 'verifications', label: 'Verifications', icon: <BadgeCheck size={17} />, count: pendingVerificationsCount },
-            { id: 'users', label: 'Users & moderation', icon: <UserCheck size={17} />, count: allUsers.length },
+            { id: 'users', label: 'Users & moderation', icon: <UserCheck size={17} />, count: allUsers.filter((u) => u.role !== 'admin').length },
+            { id: 'admins', label: 'Admin moderation', icon: <ShieldCheck size={17} />, count: adminAccounts.length },
             { id: 'listings', label: 'Listings & flags', icon: <ShieldAlert size={17} />, count: pendingFlagsCount },
             { id: 'scanner', label: 'Content scanner', icon: <Shield size={17} />, count: scannedViolations.length },
             { id: 'disputes', label: 'Trade disputes', icon: <Scale size={17} />, count: pendingDisputesCount },
             { id: 'flash-market', label: 'Flash Market', icon: <Zap size={17} />, count: (flashRequests || wantedRequests).length },
             { id: 'transactions', label: 'Transactions', icon: <Receipt size={17} />, count: transactions.length },
+            { id: 'reports', label: 'Reports & exports', icon: <FileSpreadsheet size={17} /> },
             { id: 'audit', label: 'Audit log', icon: <History size={17} />, count: auditLogs.length }
           ].map((tab) => {
             const isActive = activeTab === tab.id;
@@ -842,11 +880,69 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
         <main className="admin-content">
           {activeTab === 'visitors' && <AdminVisitorAnalytics />}
           {activeTab === 'email' && <AdminEmailCampaigns />}
+          {activeTab === 'admins' && <AdminModeration onSwitchToStudents={() => setActiveTab('users')} />}
+          {activeTab === 'reports' && <AdminReports onExportDashboardPdf={handleExportDashboardPdf} />}
       {/* =========================================================================
           TAB 1: OVERVIEW & SYSTEM METRICS (DATA-DENSE OPERATIONAL DASHBOARD)
           ========================================================================= */}
       {activeTab === 'overview' && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
+          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '0.75rem' }}>
+            <div>
+              <h2 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 900, color: '#0F172A' }}>
+                Executive Platform Overview
+              </h2>
+              <p style={{ margin: '0.15rem 0 0', fontSize: '0.8rem', color: '#64748B' }}>
+                Live operational metrics, campus activity charts, and moderation queue snapshot
+              </p>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flexWrap: 'wrap' }}>
+              <button
+                type="button"
+                onClick={handleExportDashboardPdf}
+                disabled={isExportingDashboardPdf}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.45rem',
+                  padding: '0.5rem 0.9rem',
+                  borderRadius: '8px',
+                  border: 'none',
+                  backgroundColor: '#002B7F',
+                  color: '#FFFFFF',
+                  fontSize: '0.8rem',
+                  fontWeight: 800,
+                  cursor: isExportingDashboardPdf ? 'wait' : 'pointer',
+                  opacity: isExportingDashboardPdf ? 0.7 : 1
+                }}
+              >
+                <FileText size={15} />
+                {isExportingDashboardPdf ? 'Generating PDF...' : 'Export Dashboard PDF'}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('reports')}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.4rem',
+                  padding: '0.5rem 0.85rem',
+                  borderRadius: '8px',
+                  border: '1px solid #CBD5E1',
+                  backgroundColor: '#FFFFFF',
+                  color: '#0F172A',
+                  fontSize: '0.8rem',
+                  fontWeight: 700,
+                  cursor: 'pointer'
+                }}
+              >
+                <FileSpreadsheet size={15} color="#002B7F" />
+                Summary &amp; Details Reports
+              </button>
+            </div>
+          </div>
+
+          <div ref={dashboardPdfRef} style={{ display: 'flex', flexDirection: 'column', gap: '1.5rem' }}>
           {/* High-Density Key Metrics Bar */}
           <div
             style={{
@@ -926,6 +1022,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
             isLoading={isLoading}
             onRefresh={refreshAdminData}
           />
+          </div>
 
           {/* TABLE 1: ACTIONABLE LIVE MODERATION QUEUE */}
           <div className="clean-card" style={{ padding: '1.25rem 1.5rem', display: 'flex', flexDirection: 'column', gap: '1rem' }}>
@@ -1570,6 +1667,27 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onNavigate }) =>
               <option value="UC South Campus">UC South Campus</option>
               <option value="UC Medical Center">UC Medical Center</option>
             </select>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('admins')}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.45rem',
+                padding: '0.48rem 0.9rem',
+                borderRadius: '8px',
+                border: '1px solid #BFDBFE',
+                backgroundColor: '#EFF6FF',
+                color: '#002B7F',
+                fontSize: '0.82rem',
+                fontWeight: 800,
+                cursor: 'pointer'
+              }}
+            >
+              <ShieldCheck size={15} />
+              Admin Moderation ({adminAccounts.length})
+            </button>
           </div>
 
           {/* User Table */}

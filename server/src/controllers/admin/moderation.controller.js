@@ -1,9 +1,14 @@
+const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 const db = require('../../config/db');
 const AppError = require('../../utils/AppError');
 const asyncHandler = require('../../utils/asyncHandler');
 const { serializeUser } = require('../../serializers/userSerializer');
 const { logAdminAction } = require('./verification.controller');
 const storageService = require('../../services/storage.service');
+const emailService = require('../../services/email.service');
+const { generate4DigitCode, hashCode } = require('../../utils/generateCode');
+const { isRootAdmin, getRootAdminEmail } = require('../../utils/adminRoles');
 
 /**
  * Get flagged listings
@@ -268,14 +273,18 @@ const getAllUsers = asyncHandler(async (req, res) => {
     });
   }
 
+  const [countRow] = await query.clone().clearSelect().count('id as total');
+  const total = Number(countRow?.total || 0);
   const users = await query.orderBy('created_at', 'desc').limit(parsedLimit).offset(offset);
 
   res.status(200).json({
     status: 'success',
     data: {
-      users: users.map((u) => serializeUser(u)),
+      users: users.map((u) => serializeUser(u, { isAdmin: true })),
+      total,
       page: parsedPage,
-      limit: parsedLimit
+      limit: parsedLimit,
+      totalPages: Math.ceil(total / parsedLimit)
     }
   });
 });
@@ -296,15 +305,16 @@ const banUser = asyncHandler(async (req, res, next) => {
     return next(new AppError('You cannot ban your own administrative account.', 400));
   }
 
-  const rootAdminEmail = process.env.ADMIN_SEED_EMAIL || process.env.ADMIN_EMAIL || '';
-  if ((rootAdminEmail && target.email === rootAdminEmail) || target.id === 'user-admin-main' || target.id === 'user-admin') {
+  if (isRootAdmin(target)) {
     return next(new AppError('The root administrator account cannot be banned.', 403));
   }
 
   await db('users').where({ id }).update({
     is_banned: true,
     ban_reason: reason,
-    banned_at: new Date()
+    banned_at: new Date(),
+    token_version: (target.token_version || 1) + 1,
+    refresh_token_hash: null
   });
 
   await logAdminAction(req.user, 'Banned User Account', 'user', id, `Banned ${target.name}: ${reason}`, req);
@@ -350,6 +360,10 @@ const warnUser = asyncHandler(async (req, res, next) => {
   const target = await db('users').where({ id }).first();
   if (!target) {
     return next(new AppError('User not found.', 404));
+  }
+
+  if (isRootAdmin(target)) {
+    return next(new AppError('The root administrator account cannot be warned.', 403));
   }
 
   await db('users').where({ id }).update({
@@ -407,9 +421,7 @@ const deleteUser = asyncHandler(async (req, res, next) => {
     return next(new AppError('You cannot delete your own administrative account.', 400));
   }
 
-  const rootAdminEmail = process.env.ADMIN_SEED_EMAIL || process.env.ADMIN_EMAIL || '';
-  if ((rootAdminEmail && target.email === rootAdminEmail) ||
-      target.id === 'user-admin-main' || target.id === 'user-admin') {
+  if (isRootAdmin(target)) {
     return next(new AppError('The root administrator account cannot be deleted.', 403));
   }
 
@@ -492,12 +504,15 @@ const demoteAdmin = asyncHandler(async (req, res, next) => {
     return next(new AppError('You cannot demote your own administrative account.', 400));
   }
 
-  const rootAdminEmail = process.env.ADMIN_SEED_EMAIL || process.env.ADMIN_EMAIL || '';
-  if ((rootAdminEmail && target.email === rootAdminEmail) || target.id === 'user-admin-main' || target.id === 'user-admin') {
+  if (isRootAdmin(target)) {
     return next(new AppError('The root administrator account cannot be demoted.', 403));
   }
 
-  await db('users').where({ id }).update({ role: 'student' });
+  await db('users').where({ id }).update({
+    role: 'student',
+    token_version: (target.token_version || 1) + 1,
+    refresh_token_hash: null
+  });
   await logAdminAction(req.user, 'Demoted from Admin', 'user', id, `Demoted ${target.name} to Student`, req);
 
   res.status(200).json({
@@ -516,6 +531,10 @@ const adjustUserTrustScore = asyncHandler(async (req, res, next) => {
   const target = await db('users').where({ id }).first();
   if (!target) {
     return next(new AppError('User not found.', 404));
+  }
+
+  if (isRootAdmin(target)) {
+    return next(new AppError('The root administrator trust score cannot be modified.', 403));
   }
 
   const currentScore = target.trust_score || 60;
@@ -538,6 +557,194 @@ const adjustUserTrustScore = asyncHandler(async (req, res, next) => {
   });
 });
 
+/**
+ * Get all administrator accounts for Admin Moderation page
+ */
+const getAdmins = asyncHandler(async (req, res) => {
+  const { page = 1, limit = 100, search, status } = req.query;
+  const parsedPage = Math.max(1, parseInt(page, 10) || 1);
+  const parsedLimit = Math.min(200, Math.max(1, parseInt(limit, 10) || 100));
+  const offset = (parsedPage - 1) * parsedLimit;
+
+  const hasCreatedByCol = await db.schema.hasColumn('users', 'created_by_admin_id').catch(() => false);
+
+  let query = db('users as admin_user').where('admin_user.role', 'admin');
+  if (hasCreatedByCol) {
+    query = query
+      .leftJoin('users as creator', 'admin_user.created_by_admin_id', 'creator.id')
+      .select('admin_user.*', 'creator.name as created_by_admin_name');
+  } else {
+    query = query.select('admin_user.*');
+  }
+
+  if (status === 'banned') {
+    query = query.where('admin_user.is_banned', true);
+  } else if (status === 'active') {
+    query = query.where((b) => b.whereNull('admin_user.is_banned').orWhere('admin_user.is_banned', false));
+  }
+
+  if (search && search.trim()) {
+    const q = `%${search.trim().toLowerCase()}%`;
+    query = query.where((builder) => {
+      builder
+        .whereRaw('LOWER(admin_user.name) LIKE ?', [q])
+        .orWhereRaw('LOWER(admin_user.email) LIKE ?', [q])
+        .orWhereRaw('CAST(admin_user.student_id AS CHAR) LIKE ?', [q]);
+    });
+  }
+
+  const [countRow] = await query.clone().clearSelect().count('admin_user.id as total');
+  const total = Number(countRow?.total || 0);
+  const admins = await query.orderBy('admin_user.created_at', 'desc').limit(parsedLimit).offset(offset);
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      admins: admins.map((a) => serializeUser(a, { isAdmin: true })),
+      rootAdminEmail: getRootAdminEmail(),
+      total,
+      page: parsedPage,
+      limit: parsedLimit
+    }
+  });
+});
+
+/**
+ * Create a new administrator account
+ * Password recovery for created admins is routed to the root admin email (uc.tradelink@gmail.com).
+ */
+const createAdmin = asyncHandler(async (req, res, next) => {
+  const { name, email, adminId, studentId, password, campus = 'UC Main', department = 'Administration' } = req.body;
+  const cleanEmail = String(email || '').toLowerCase().trim();
+
+  const existingEmail = await db('users').whereRaw('LOWER(email) = ?', [cleanEmail]).first();
+  if (existingEmail) {
+    return next(new AppError('An account with this email address already exists.', 409));
+  }
+
+  let resolvedNumericId = String(adminId || studentId || '').replace(/\D/g, '');
+  if (!resolvedNumericId) {
+    for (let attempt = 0; attempt < 10; attempt++) {
+      const candidate = String(10000000 + crypto.randomInt(100000, 89999999));
+      const exists = await db('users').where({ student_id: candidate }).first();
+      if (!exists) {
+        resolvedNumericId = candidate;
+        break;
+      }
+    }
+  } else {
+    const existingId = await db('users').where({ student_id: resolvedNumericId }).first();
+    if (existingId) {
+      return next(new AppError('This Admin ID number is already registered.', 409));
+    }
+  }
+
+  const passwordHash = await bcrypt.hash(password, 12);
+  const newAdminId = crypto.randomUUID();
+  const hasCreatedByCol = await db.schema.hasColumn('users', 'created_by_admin_id').catch(() => false);
+  const hasCollegeCol = await db.schema.hasColumn('users', 'college').catch(() => false);
+  const hasYearLevelCol = await db.schema.hasColumn('users', 'year_level').catch(() => false);
+
+  const newAdminRecord = {
+    id: newAdminId,
+    name: name.trim(),
+    email: cleanEmail,
+    student_id: resolvedNumericId,
+    password_hash: passwordHash,
+    role: 'admin',
+    campus,
+    department: department.trim() || 'Administration',
+    ...(hasCollegeCol ? { college: department.trim() || 'Administration' } : {}),
+    ...(hasYearLevelCol ? { year_level: 'Administrator' } : {}),
+    is_verified: true,
+    trust_score: 100,
+    rating: 0.0,
+    total_reviews: 0,
+    completed_trades: 0,
+    punctuality_rate: 100,
+    bio: 'TradeLink Campus Administration & Moderation',
+    is_banned: false,
+    token_version: 1,
+    ...(hasCreatedByCol ? { created_by_admin_id: req.user.id } : {})
+  };
+
+  await db('users').insert(newAdminRecord);
+
+  const rootEmail = getRootAdminEmail();
+  await logAdminAction(
+    req.user,
+    'Created Admin Account',
+    'user',
+    newAdminId,
+    `Created admin ${newAdminRecord.name} (${cleanEmail}, ID: ${resolvedNumericId}). Password recovery routed to ${rootEmail}.`,
+    req
+  );
+
+  try {
+    await emailService.sendAdminAccountCreatedEmail(newAdminRecord, req.user, rootEmail, req);
+  } catch (emailErr) {
+    console.warn('[ADMIN CREATE] Onboarding email skipped/failed:', emailErr.message);
+  }
+
+  const created = await db('users').where({ id: newAdminId }).first();
+  res.status(201).json({
+    status: 'success',
+    message: `Administrator account for ${newAdminRecord.name} created successfully.`,
+    data: {
+      admin: serializeUser({ ...created, created_by_admin_name: req.user.name }, { isAdmin: true })
+    }
+  });
+});
+
+/**
+ * Trigger a password reset code for a created admin, sent to the root admin email (uc.tradelink@gmail.com)
+ */
+const sendAdminResetCodeToRoot = asyncHandler(async (req, res, next) => {
+  const { id } = req.params;
+  const target = await db('users').where({ id, role: 'admin' }).first();
+  if (!target) {
+    return next(new AppError('Administrator account not found.', 404));
+  }
+  if (target.is_banned) {
+    return next(new AppError('Cannot issue a reset code for a suspended administrator account.', 400));
+  }
+
+  const code = generate4DigitCode();
+  const codeHash = await hashCode(code);
+  const expiresAt = new Date(Date.now() + 10 * 60 * 1000);
+
+  await db('users').where({ id: target.id }).update({
+    reset_code_hash: codeHash,
+    reset_code_exp: expiresAt,
+    failed_reset_attempts: 0
+  });
+
+  const rootEmail = getRootAdminEmail();
+  const targetIsRoot = isRootAdmin(target);
+  const recipient = targetIsRoot ? target.email : rootEmail;
+
+  await emailService.sendAdminPasswordResetEmail(recipient, {
+    code,
+    targetAdmin: target,
+    isRootRecovery: !targetIsRoot,
+    req
+  });
+
+  await logAdminAction(
+    req.user,
+    'Dispatched Admin Reset Code',
+    'user',
+    target.id,
+    `Sent 6-digit reset code for ${target.email} to ${recipient}`,
+    req
+  );
+
+  res.status(200).json({
+    status: 'success',
+    message: `A 6-digit password reset code for ${target.name} has been sent to ${recipient}.`
+  });
+});
+
 module.exports = {
   getFlaggedListings,
   resolveFlag,
@@ -545,6 +752,9 @@ module.exports = {
   getDisputes,
   resolveDispute,
   getAllUsers,
+  getAdmins,
+  createAdmin,
+  sendAdminResetCodeToRoot,
   banUser,
   unbanUser,
   warnUser,

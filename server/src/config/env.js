@@ -29,6 +29,8 @@ if (isProd) {
   if (!process.env.JWT_REFRESH_SECRET || isPlaceholder(process.env.JWT_REFRESH_SECRET)) missing.push('JWT_REFRESH_SECRET');
   if (!process.env.JWT_ADMIN_ACCESS_SECRET || isPlaceholder(process.env.JWT_ADMIN_ACCESS_SECRET)) missing.push('JWT_ADMIN_ACCESS_SECRET');
   if (!process.env.JWT_ADMIN_REFRESH_SECRET || isPlaceholder(process.env.JWT_ADMIN_REFRESH_SECRET)) missing.push('JWT_ADMIN_REFRESH_SECRET');
+  if (!process.env.COOKIE_SECRET || isPlaceholder(process.env.COOKIE_SECRET)) missing.push('COOKIE_SECRET');
+  if (!process.env.VERIFICATION_SESSION_SECRET || isPlaceholder(process.env.VERIFICATION_SESSION_SECRET)) missing.push('VERIFICATION_SESSION_SECRET');
   if (missing.length > 0) {
     throw new Error(`[CRITICAL SECURITY ERROR] Missing or placeholder mandatory environment variables in production: ${missing.join(', ')}`);
   }
@@ -89,6 +91,7 @@ const config = {
 
   cookieSecret: getSecret('COOKIE_SECRET', 'test_cookie_secret_1234567890'),
   verificationSessionSecret: getSecret('VERIFICATION_SESSION_SECRET', 'test_verif_secret_1234567890'),
+  rootAdminEmail: (process.env.ROOT_ADMIN_EMAIL || process.env.ADMIN_SEED_EMAIL || process.env.ADMIN_EMAIL || 'uc.tradelink@gmail.com').toLowerCase().trim(),
 
   // Support both local dev server and live Vercel deployments
   clientUrl: process.env.CLIENT_URL || (isProd ? 'https://uc-tradelink.vercel.app,https://tradelink-uc.vercel.app' : 'http://localhost:5173,http://localhost:3000,http://127.0.0.1:5173'),

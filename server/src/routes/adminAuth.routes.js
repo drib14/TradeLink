@@ -14,7 +14,7 @@ const {
 router.post('/login', adminAuthLimiter, validate(adminLoginSchema), adminAuthController.login);
 router.post('/forgot-password', passwordResetLimiter, validate(adminForgotPasswordSchema), adminAuthController.forgotPassword);
 router.post('/reset-password', passwordResetLimiter, validate(adminResetPasswordSchema), adminAuthController.resetPassword);
-router.post('/refresh-token', authController.refreshToken);
+router.post('/refresh-token', adminAuthController.refreshToken);
 router.get('/me', authenticateAdmin, authController.getMe);
 router.post('/logout', authenticateAdmin, authController.logout);
 

@@ -1,5 +1,5 @@
 const Joi = require('joi');
-const { DISPUTE_ACTIONS } = require('../config/constants');
+const { DISPUTE_ACTIONS, CAMPUSES } = require('../config/constants');
 
 const banUserSchema = Joi.object({
   reason: Joi.string().trim().min(5).max(500).required().messages({
@@ -77,6 +77,57 @@ const adminUpdateListingSchema = Joi.object({
   })).max(10)
 });
 
+const createAdminSchema = Joi.object({
+  name: Joi.string().trim().min(2).max(100).required().messages({
+    'string.min': 'Administrator name must be at least 2 characters.',
+    'string.empty': 'Administrator name is required.'
+  }),
+  email: Joi.string().trim().email().max(150).required().messages({
+    'string.email': 'Please enter a valid administrator email address.',
+    'string.empty': 'Administrator email is required.'
+  }),
+  adminId: Joi.string().trim().pattern(/^\d{6,15}$/).allow('', null).messages({
+    'string.pattern.base': 'Admin ID must be 6 to 15 numeric digits.'
+  }),
+  studentId: Joi.string().trim().pattern(/^\d{6,15}$/).allow('', null),
+  password: Joi.string().min(10).max(100)
+    .pattern(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?])/)
+    .required()
+    .messages({
+      'string.min': 'Admin password must be at least 10 characters long.',
+      'string.pattern.base': 'Admin password must contain at least one uppercase letter, one lowercase letter, one number, and one special symbol.',
+      'string.empty': 'Admin password is required.'
+    }),
+  campus: Joi.string().valid(...CAMPUSES).default('UC Main'),
+  department: Joi.string().trim().min(2).max(100).default('Administration')
+});
+
+const reportSummaryQuerySchema = Joi.object({
+  startDate: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow('', null),
+  endDate: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow('', null),
+  campus: Joi.string().trim().max(100).allow('', null)
+});
+
+const reportDetailsQuerySchema = Joi.object({
+  dataset: Joi.string().valid(
+    'all', 'transactions', 'listings', 'users', 'admins',
+    'verifications', 'flags', 'disputes', 'audit_logs'
+  ).default('all'),
+  startDate: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow('', null),
+  endDate: Joi.string().pattern(/^\d{4}-\d{2}-\d{2}$/).allow('', null),
+  campus: Joi.string().trim().max(100).allow('', null),
+  status: Joi.string().trim().max(50).allow('', null),
+  limit: Joi.number().integer().min(1).max(5000).default(1000)
+});
+
+const reportAuditSchema = Joi.object({
+  reportType: Joi.string().valid('dashboard', 'summary', 'details').required(),
+  format: Joi.string().valid('pdf', 'csv').required(),
+  dataset: Joi.string().trim().max(60).allow('', null),
+  rowCount: Joi.number().integer().min(0).default(0),
+  filters: Joi.object().unknown(true).default({})
+});
+
 module.exports = {
   banUserSchema,
   warnUserSchema,
@@ -85,5 +136,9 @@ module.exports = {
   addKeywordSchema,
   updateSystemConfigSchema,
   adminCreateListingSchema,
-  adminUpdateListingSchema
+  adminUpdateListingSchema,
+  createAdminSchema,
+  reportSummaryQuerySchema,
+  reportDetailsQuerySchema,
+  reportAuditSchema
 };

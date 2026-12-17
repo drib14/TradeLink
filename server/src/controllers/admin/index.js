@@ -4,6 +4,7 @@ const communicationsController = require('./communications.controller');
 const systemController = require('./system.controller');
 const passwordResetsController = require('./passwordResets.controller');
 const listingsAdminController = require('./listings.controller');
+const reportsController = require('./reports.controller');
 
 module.exports = {
   ...verificationController,
@@ -11,6 +12,7 @@ module.exports = {
   ...communicationsController,
   ...systemController,
   ...passwordResetsController,
-  ...listingsAdminController
+  ...listingsAdminController,
+  ...reportsController
 };
 

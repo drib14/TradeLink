@@ -49,6 +49,11 @@ export interface User {
   banReason?: string;
   bannedAt?: string;
   warningsCount?: number;
+  isRootAdmin?: boolean;
+  createdByAdminId?: string | null;
+  createdByAdminName?: string | null;
+  passwordRecoveryTarget?: string;
+  lockedUntil?: string | null;
 }
 
 export interface TradeDispute {

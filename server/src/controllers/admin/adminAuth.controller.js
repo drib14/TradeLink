@@ -1,10 +1,14 @@
 const bcrypt = require('bcryptjs');
+const jwt = require('jsonwebtoken');
 const db = require('../../config/db');
+const env = require('../../config/env');
 const AppError = require('../../utils/AppError');
 const asyncHandler = require('../../utils/asyncHandler');
 const { serializeUser } = require('../../serializers/userSerializer');
 const { generate4DigitCode, hashCode, verifyCode } = require('../../utils/generateCode');
 const { generateTokens, setRefreshTokenCookie } = require('../../utils/authHelpers');
+const { isRootAdmin, getRootAdminEmail } = require('../../utils/adminRoles');
+const { logSecurityEvent } = require('../../utils/securityLogger');
 const emailService = require('../../services/email.service');
 
 const logger = require('../../utils/logger');
@@ -126,15 +130,15 @@ const forgotPassword = asyncHandler(async (req, res, next) => {
   // Consistent message returned whether account exists or not to prevent enumeration
   const standardMessage = 'If an administrator account exists with this email, a 6-digit verification code has been dispatched.';
 
-  if (!user) {
-    logger.info(`[ADMIN_AUTH_RESET] Password reset requested for non-admin email "${cleanEmail}" from IP ${req.ip}`);
+  if (!user || user.is_banned) {
+    logger.info(`[ADMIN_AUTH_RESET] Password reset requested for non-active/non-admin email "${cleanEmail}" from IP ${req.ip}`);
     return res.status(200).json({
       status: 'success',
       message: standardMessage
     });
   }
 
-  const code = generate4DigitCode(); // Now generates 6 digits
+  const code = generate4DigitCode(); // Generates 6-digit OTP
   const codeHash = await hashCode(code);
   const expiresAt = new Date(Date.now() + 10 * 60 * 1000); // 10 minutes validity
 
@@ -144,9 +148,25 @@ const forgotPassword = asyncHandler(async (req, res, next) => {
     failed_reset_attempts: 0
   });
 
+  const targetIsRoot = isRootAdmin(user);
+  const rootEmail = getRootAdminEmail();
+  const recipientEmail = targetIsRoot ? user.email : rootEmail;
+
   try {
-    await emailService.sendAdminPasswordResetEmail(user.email, user.name || 'Administrator', code);
-    logger.info(`[ADMIN_AUTH_RESET] Verification code sent to admin "${user.email}" from IP ${req.ip}`);
+    await emailService.sendAdminPasswordResetEmail(recipientEmail, {
+      code,
+      targetAdmin: user,
+      isRootRecovery: !targetIsRoot,
+      req
+    });
+    logger.info(`[ADMIN_AUTH_RESET] Verification code for "${user.email}" dispatched to "${recipientEmail}" (isRootRecovery=${!targetIsRoot}) from IP ${req.ip}`);
+    logSecurityEvent({
+      event: 'ADMIN_PASSWORD_RESET_REQUESTED',
+      severity: 'info',
+      userId: user.id,
+      details: { targetAdminEmail: user.email, routedToEmail: recipientEmail, isRootRecovery: !targetIsRoot },
+      req
+    });
   } catch (err) {
     logger.error(`Failed to send admin reset email: ${err.message}`);
   }
@@ -225,9 +245,63 @@ const resetPassword = asyncHandler(async (req, res, next) => {
   });
 });
 
+/**
+ * Dedicated Administrator Refresh Token (strictly verifies adminRefreshSecret & audience)
+ */
+const refreshToken = asyncHandler(async (req, res, next) => {
+  const token = req.cookies?.refreshToken || req.headers['x-refresh-token'] || req.body?.refreshToken;
+  if (!token) {
+    return next(new AppError('Refresh token missing. Please log in.', 401));
+  }
+
+  let decoded;
+  try {
+    decoded = jwt.verify(token, env.jwt.adminRefreshSecret, {
+      issuer: 'tradelink-api',
+      audience: 'tradelink-admin'
+    });
+  } catch {
+    return next(new AppError('Invalid or expired administrator refresh token. Please log in again.', 401));
+  }
+
+  if (decoded.tokenType !== 'admin' || decoded.role !== 'admin') {
+    return next(new AppError('Access denied: Invalid administrator token type.', 403));
+  }
+
+  const user = await db('users').where({ id: decoded.userId }).first();
+  if (!user || user.role !== 'admin' || user.is_banned) {
+    return next(new AppError('Administrator account invalid or suspended.', 401));
+  }
+
+  if (decoded.tokenVersion && user.token_version && decoded.tokenVersion < user.token_version) {
+    return next(new AppError('Administrator session has been revoked. Please log in again.', 401));
+  }
+
+  const isValidHash = await verifyCode(token, user.refresh_token_hash);
+  if (!isValidHash) {
+    return next(new AppError('Revoked administrator session. Please log in again.', 401));
+  }
+
+  const tokenVersion = user.token_version || 1;
+  const newTokens = generateTokens(user.id, user.role, user.campus, tokenVersion);
+  const newHash = await hashCode(newTokens.refreshToken);
+  await db('users').where({ id: user.id }).update({ refresh_token_hash: newHash });
+
+  setRefreshTokenCookie(res, newTokens.refreshToken);
+
+  res.status(200).json({
+    status: 'success',
+    data: {
+      accessToken: newTokens.accessToken,
+      user: serializeUser(user, { isSelf: true, isAdmin: true })
+    }
+  });
+});
+
 module.exports = {
   login,
   forgotPassword,
-  resetPassword
+  resetPassword,
+  refreshToken
 };
 

@@ -85,6 +85,14 @@ async function autoInitDatabase() {
       } else {
         await db.raw('ALTER TABLE `users` MODIFY COLUMN `year_level` VARCHAR(50) NULL DEFAULT NULL;').catch(() => {});
       }
+
+      const hasCreatedByAdmin = await db.schema.hasColumn('users', 'created_by_admin_id').catch(() => false);
+      if (!hasCreatedByAdmin) {
+        await db.schema.alterTable('users', (t) => {
+          t.string('created_by_admin_id', 36).nullable().defaultTo(null);
+          t.index(['created_by_admin_id'], 'idx_users_created_by_admin');
+        }).catch(() => {});
+      }
     }
 
     // 1b. Ensure password_reset_requests table exists

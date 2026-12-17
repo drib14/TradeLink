@@ -59,6 +59,8 @@ interface AdminContextType {
   prohibitedKeywords: string[];
   disputes: TradeDispute[];
   allUsers: any[];
+  adminAccounts: any[];
+  rootAdminEmail: string;
   listings: Listing[];
   flashRequests: FlashRequest[];
   wantedRequests: FlashRequest[];
@@ -92,6 +94,8 @@ interface AdminContextType {
   deleteUserByAdmin: (userId: string) => Promise<void>;
   promoteToAdmin: (userId: string) => Promise<void>;
   demoteAdmin: (userId: string) => Promise<void>;
+  createAdminAccount: (data: { name: string; email: string; adminId?: string; password: string; campus: string; department?: string }) => Promise<any>;
+  sendAdminResetCode: (adminId: string) => Promise<{ message?: string }>;
   adjustUserTrustScore: (userId: string, delta: number, reason: string) => Promise<void>;
   addProhibitedKeyword: (word: string) => Promise<void>;
   removeProhibitedKeyword: (word: string) => Promise<void>;
@@ -109,6 +113,8 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
   const [prohibitedKeywords, setProhibitedKeywords] = useState<string[]>([]);
   const [disputes, setDisputes] = useState<TradeDispute[]>([]);
   const [allUsers, setAllUsers] = useState<any[]>([]);
+  const [adminAccounts, setAdminAccounts] = useState<any[]>([]);
+  const [rootAdminEmail, setRootAdminEmail] = useState<string>('uc.tradelink@gmail.com');
   const [listings, setListings] = useState<Listing[]>([]);
   const [flashRequests, setFlashRequests] = useState<FlashRequest[]>([]);
   const [meetups, setMeetups] = useState<MeetupTransaction[]>([]);
@@ -135,6 +141,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         disputeData,
         logs,
         usersList,
+        adminsList,
         keywords,
         configData,
         listingsData,
@@ -148,6 +155,7 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         adminService.getDisputes(),
         adminService.getAuditLogs(),
         adminService.getAllUsers(),
+        adminService.getAdmins(),
         adminService.getKeywords(),
         adminService.getSystemConfig(),
         adminService.getListings(),
@@ -162,6 +170,10 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
       if (disputeData.status === 'fulfilled') setDisputes(disputeData.value || []);
       if (logs.status === 'fulfilled') setAuditLogs(logs.value || []);
       if (usersList.status === 'fulfilled') setAllUsers(usersList.value || []);
+      if (adminsList.status === 'fulfilled' && adminsList.value) {
+        setAdminAccounts(adminsList.value.admins || []);
+        if (adminsList.value.rootAdminEmail) setRootAdminEmail(adminsList.value.rootAdminEmail);
+      }
       if (keywords.status === 'fulfilled') setProhibitedKeywords(keywords.value || []);
       if (configData.status === 'fulfilled') setSystemConfig(configData.value || {});
       if (listingsData.status === 'fulfilled') setListings(listingsData.value || []);
@@ -286,6 +298,18 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
     fetchAdminData();
   };
 
+  const createAdminAccount = async (data: { name: string; email: string; adminId?: string; password: string; campus: string; department?: string }) => {
+    const created = await adminService.createAdmin(data);
+    await fetchAdminData();
+    return created;
+  };
+
+  const sendAdminResetCode = async (adminId: string) => {
+    const res = await adminService.sendAdminResetCode(adminId);
+    await fetchAdminData();
+    return res;
+  };
+
   const adjustUserTrustScore = async (userId: string, delta: number, reason: string) => {
     await adminService.adjustTrustScore(userId, delta, reason);
     fetchAdminData();
@@ -324,6 +348,8 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         prohibitedKeywords,
         disputes,
         allUsers,
+        adminAccounts,
+        rootAdminEmail,
         listings,
         flashRequests,
         wantedRequests: flashRequests,
@@ -357,6 +383,8 @@ export const AdminProvider: React.FC<{ children: React.ReactNode }> = ({ childre
         deleteUserByAdmin,
         promoteToAdmin,
         demoteAdmin,
+        createAdminAccount,
+        sendAdminResetCode,
         adjustUserTrustScore,
         addProhibitedKeyword,
         removeProhibitedKeyword,

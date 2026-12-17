@@ -15,7 +15,11 @@ const {
   addKeywordSchema,
   updateSystemConfigSchema,
   adminCreateListingSchema,
-  adminUpdateListingSchema
+  adminUpdateListingSchema,
+  createAdminSchema,
+  reportSummaryQuerySchema,
+  reportDetailsQuerySchema,
+  reportAuditSchema
 } = require('../validations/admin.validation');
 
 decodeParams.bindRouter(router);
@@ -62,7 +66,12 @@ router.delete('/flags/:id/remove', validateUUID('id'), adminController.removeLis
 
 // Trade Disputes
 router.get('/disputes', adminController.getDisputes);
-router.patch('/disputes/:id/resolve', validate(resolveDisputeSchema), adminController.resolveDispute);
+router.patch('/disputes/:id/resolve', validateUUID('id'), validate(resolveDisputeSchema), adminController.resolveDispute);
+
+// Reports (Dashboard PDF, Summary PDF/CSV, Details PDF/CSV)
+router.get('/reports/summary', validate(reportSummaryQuerySchema, 'query'), adminController.getSummaryReport);
+router.get('/reports/details', validate(reportDetailsQuerySchema, 'query'), adminController.getDetailsReport);
+router.post('/reports/audit-export', validate(reportAuditSchema), adminController.auditReportExport);
 
 // Visitor analytics and direct-to-user email campaigns
 router.get('/visits', adminController.getVisitAnalytics);
@@ -74,16 +83,21 @@ router.post('/email-campaigns/:id/process', validateUUID('id'), adminController.
 // Audit Logs
 router.get('/audit-logs', adminController.getAuditLogs);
 
+// Admin Moderation (Separate Admin Management & Creation)
+router.get('/admins', adminController.getAdmins);
+router.post('/admins', validate(createAdminSchema), adminController.createAdmin);
+router.post('/admins/:id/send-reset-code', validateUUID('id'), adminController.sendAdminResetCodeToRoot);
+
 // User Management
 router.get('/users', adminController.getAllUsers);
-router.patch('/users/:id/ban', validate(banUserSchema), adminController.banUser);
-router.patch('/users/:id/unban', adminController.unbanUser);
-router.patch('/users/:id/warn', validate(warnUserSchema), adminController.warnUser);
-router.patch('/users/:id/toggle-verify', adminController.toggleVerifyUser);
-router.patch('/users/:id/adjust-trust', validate(adjustTrustScoreSchema), adminController.adjustUserTrustScore);
-router.delete('/users/:id', adminController.deleteUser);
-router.patch('/users/:id/promote', adminController.promoteToAdmin);
-router.patch('/users/:id/demote', adminController.demoteAdmin);
+router.patch('/users/:id/ban', validateUUID('id'), validate(banUserSchema), adminController.banUser);
+router.patch('/users/:id/unban', validateUUID('id'), adminController.unbanUser);
+router.patch('/users/:id/warn', validateUUID('id'), validate(warnUserSchema), adminController.warnUser);
+router.patch('/users/:id/toggle-verify', validateUUID('id'), adminController.toggleVerifyUser);
+router.patch('/users/:id/adjust-trust', validateUUID('id'), validate(adjustTrustScoreSchema), adminController.adjustUserTrustScore);
+router.delete('/users/:id', validateUUID('id'), adminController.deleteUser);
+router.patch('/users/:id/promote', validateUUID('id'), adminController.promoteToAdmin);
+router.patch('/users/:id/demote', validateUUID('id'), adminController.demoteAdmin);
 
 // Prohibited Keywords
 router.get('/keywords', adminController.getKeywords);
@@ -93,7 +107,6 @@ router.delete('/keywords/:keyword', adminController.removeKeyword);
 // System Configuration & Feature Flags
 router.patch('/config', validate(updateSystemConfigSchema), adminController.updateSystemConfig);
 router.patch('/feature-flags/:id/toggle', adminController.toggleFeatureFlag);
-router.get('/system/test-email', adminController.testEmail);
 router.post('/system/test-email', adminController.testEmail);
 
 module.exports = router;

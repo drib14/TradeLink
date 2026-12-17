@@ -76,10 +76,10 @@ const getAnalytics = asyncHandler(async (req, res) => {
   ] = await Promise.all([
     db('users').count('id as count').first(),
     db('users').where({ is_verified: true }).count('id as count').first(),
-    db('listings').whereNot({ status: 'sold' }).count('id as count').first(),
+    db('listings').whereIn('status', ['active', 'reserved']).whereNull('deleted_at').count('id as count').first(),
     db('transactions').where({ status: 'completed' }).count('id as count').first(),
     db('transactions').where({ status: 'completed' }).sum('amount as total').first(),
-    db('listings').whereNot({ status: 'sold' }).sum(db.raw('price * COALESCE(quantity, 1) as total')).first(),
+    db('listings').whereIn('status', ['active', 'reserved']).whereNull('deleted_at').sum(db.raw('price * COALESCE(quantity, 1) as total')).first(),
     db('verification_requests').where({ status: 'pending' }).count('id as count').first(),
     db('flagged_listings').where({ status: 'pending' }).count('id as count').first(),
     db('trade_disputes').where({ status: 'pending' }).count('id as count').first()
@@ -146,7 +146,8 @@ const getAnalytics = asyncHandler(async (req, res) => {
     .groupBy('campus');
 
   const campusListings = await db('listings')
-    .whereNot({ status: 'sold' })
+    .whereIn('status', ['active', 'reserved'])
+    .whereNull('deleted_at')
     .select('campus')
     .count('id as listings')
     .sum(db.raw('price * COALESCE(quantity, 1) as inventoryValue'))
@@ -174,6 +175,8 @@ const getAnalytics = asyncHandler(async (req, res) => {
 
   // 4. Category breakdown
   const categoryStats = await db('listings')
+    .whereNull('deleted_at')
+    .whereNotIn('status', ['deleted', 'banned'])
     .select('category')
     .count('id as total')
     .count(db.raw("CASE WHEN status != 'sold' THEN 1 END as active"))

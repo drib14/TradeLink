@@ -4,7 +4,9 @@ const db = require('../config/db');
 const AppError = require('../utils/AppError');
 const config = require('../config/env');
 
-const MESSAGE_KEY_SOURCE = process.env.MESSAGE_ENCRYPTION_KEY || config.cookieSecret || 'tradelink-campus-chat-secure-salt-2026';
+const MESSAGE_KEY_SOURCE = process.env.MESSAGE_ENCRYPTION_KEY || config.cookieSecret || (!config.isProduction ? 'tradelink-dev-chat-secure-salt' : (() => {
+  throw new Error('[CRITICAL SECURITY ERROR] MESSAGE_ENCRYPTION_KEY or COOKIE_SECRET is required in production.');
+})());
 const ENCRYPTION_KEY = crypto.createHash('sha256').update(MESSAGE_KEY_SOURCE).digest();
 const ALGORITHM = 'aes-256-gcm';
 

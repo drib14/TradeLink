@@ -24,15 +24,17 @@ interface ApiResponse<T = any> {
   data?: T;
 }
 
-// Token storage (In-memory + Session storage to persist through page refresh)
+// Token storage (Strictly in-memory; persistent sessions rely on HttpOnly refresh cookies)
 let accessToken: string | null = null;
 
 const ADMIN_STORAGE_KEY = 'tradelink_admin_token';
 
-// Try to hydrate token from session storage on module initialization
+// Purge any legacy browser-persisted admin tokens on initialization
 try {
   if (typeof window !== 'undefined') {
-    accessToken = sessionStorage.getItem(ADMIN_STORAGE_KEY) || localStorage.getItem(ADMIN_STORAGE_KEY) || null;
+    sessionStorage.removeItem(ADMIN_STORAGE_KEY);
+    localStorage.removeItem(ADMIN_STORAGE_KEY);
+    localStorage.removeItem('tradelink_access_token');
   }
 } catch {}
 
@@ -40,30 +42,15 @@ export function setAccessToken(token: string | null) {
   accessToken = token;
   try {
     if (typeof window !== 'undefined') {
-      if (token) {
-        sessionStorage.setItem(ADMIN_STORAGE_KEY, token);
-        localStorage.setItem(ADMIN_STORAGE_KEY, token);
-      } else {
-        sessionStorage.removeItem(ADMIN_STORAGE_KEY);
-        localStorage.removeItem(ADMIN_STORAGE_KEY);
-        localStorage.removeItem('tradelink_access_token');
-      }
+      sessionStorage.removeItem(ADMIN_STORAGE_KEY);
+      localStorage.removeItem(ADMIN_STORAGE_KEY);
+      localStorage.removeItem('tradelink_access_token');
     }
   } catch {}
 }
 
 export function getAccessToken(): string | null {
-  if (accessToken) return accessToken;
-  try {
-    if (typeof window !== 'undefined') {
-      const stored = sessionStorage.getItem(ADMIN_STORAGE_KEY) || localStorage.getItem(ADMIN_STORAGE_KEY);
-      if (stored) {
-        accessToken = stored;
-        return stored;
-      }
-    }
-  } catch {}
-  return null;
+  return accessToken;
 }
 
 export async function attemptTokenRefresh(): Promise<string | null> {
@@ -158,7 +145,8 @@ function getCookie(name: string): string | null {
 async function request<T = any>(
   method: HttpMethod,
   endpoint: string,
-  body?: any
+  body?: any,
+  retryOnUnauth = true
 ): Promise<ApiResponse<T>> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -196,6 +184,19 @@ async function request<T = any>(
   }
 
   const res = await fetch(url, config);
+  if (
+    res.status === 401 &&
+    retryOnUnauth &&
+    !endpoint.includes('/admin-auth/login') &&
+    !endpoint.includes('/admin-auth/refresh-token')
+  ) {
+    const refreshedToken = await attemptTokenRefresh();
+    if (refreshedToken) {
+      return request<T>(method, endpoint, body, false);
+    }
+    setAccessToken(null);
+  }
+
   const respCsrf = res.headers.get('x-csrf-token') || res.headers.get('x-xsrf-token');
   if (respCsrf) {
     setCsrfToken(respCsrf);

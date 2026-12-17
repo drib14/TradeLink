@@ -415,25 +415,56 @@ async function sendPasswordResetRejectedEmail(toEmail, userName = 'Student', rea
 }
 
 /**
- * Sends a password reset code directly to an admin
+ * Sends a password reset code to an admin (or to the root admin email for created admins).
  */
-async function sendAdminPasswordResetEmail(toEmail, code, req = null) {
-  const adminUrl = getAdminBaseUrl();
-  const subject = `[TradeLink] Administrator Password Reset - Code: ${code}`;
-  const text = `TradeLink Administration Portal\n\nYour administrator password reset verification code is: ${code}\n\nThis code will expire in 30 minutes.\n\nOpen Administration Portal:\n${adminUrl}\n\nIf you did not request this, your account may be compromised. Please secure your account immediately.\n\nTradeLink Administration`;
+async function sendAdminPasswordResetEmail(toEmail, codeOrOptions, maybeReq = null) {
+  const opts = typeof codeOrOptions === 'object' && codeOrOptions !== null
+    ? codeOrOptions
+    : { code: codeOrOptions, req: maybeReq };
+  const {
+    code,
+    targetAdmin = null,
+    isRootRecovery = false,
+    req = null
+  } = opts;
+
+  const adminUrl = getAdminBaseUrl(req);
+  const targetName = escapeEmailHtml(targetAdmin?.name || 'Administrator');
+  const targetEmail = escapeEmailHtml(targetAdmin?.email || toEmail);
+  const targetId = escapeEmailHtml(targetAdmin?.student_id || targetAdmin?.studentId || 'N/A');
+  const targetCampus = escapeEmailHtml(targetAdmin?.campus || 'UC Main');
+  const safeCode = escapeEmailHtml(code);
+
+  const subject = isRootRecovery
+    ? `[TradeLink Admin] Created Admin Password Reset Request (${targetAdmin?.email || 'Admin'}) - Code: ${code}`
+    : `[TradeLink] Administrator Password Reset - Code: ${code}`;
+
+  const text = isRootRecovery
+    ? `TradeLink Administration Portal — Root Admin Recovery Routing\n\nA password reset was requested for a created administrator account:\n- Name: ${targetAdmin?.name || 'Administrator'}\n- Email: ${targetAdmin?.email || ''}\n- Admin ID: ${targetAdmin?.student_id || 'N/A'}\n- Campus: ${targetAdmin?.campus || 'UC Main'}\n\n6-Digit Verification Code: ${code}\nValid for 10 minutes.\n\nOnly share this code with the requesting administrator after verifying their identity.\n\nAdministration Portal: ${adminUrl}`
+    : `TradeLink Administration Portal\n\nYour administrator password reset verification code is: ${code}\n\nThis code will expire in 10 minutes.\n\nOpen Administration Portal:\n${adminUrl}\n\nIf you did not request this, your account may be compromised. Please secure your account immediately.\n\nTradeLink Administration`;
 
   const bodyContent = `
     <div style="text-align: center; margin-bottom: 16px;">
-      <span style="display: inline-block; background-color: #DBEAFE; color: #1E40AF; font-size: 12px; font-weight: bold; padding: 4px 12px; border-radius: 12px;">
-        Administrator Password Reset
+      <span style="display: inline-block; background-color: ${isRootRecovery ? '#FEF3C7' : '#DBEAFE'}; color: ${isRootRecovery ? '#92400E' : '#1E40AF'}; font-size: 12px; font-weight: bold; padding: 4px 12px; border-radius: 12px;">
+        ${isRootRecovery ? 'Created Admin Password Reset (Root Verification)' : 'Administrator Password Reset'}
       </span>
     </div>
-    <p style="color: #334155; font-size: 15px; margin: 0 0 12px 0;">Hello <strong>Administrator</strong>,</p>
-    <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 20px 0;">
-      A password reset was requested for your TradeLink administrator account. Use the verification code below to set a new password:
+    <p style="color: #334155; font-size: 15px; margin: 0 0 12px 0;">Hello <strong>${isRootRecovery ? 'Root Administrator' : 'Administrator'}</strong>,</p>
+    <p style="color: #475569; font-size: 14px; line-height: 1.6; margin: 0 0 16px 0;">
+      ${isRootRecovery
+        ? `A password reset was requested for the created administrator account <strong>${targetName}</strong> (<code>${targetEmail}</code>). Because secondary admin recovery is routed through the Root Administrator, the 6-digit verification code has been sent here.`
+        : 'A password reset was requested for your TradeLink administrator account. Use the 6-digit verification code below to set a new password:'}
     </p>
+    ${isRootRecovery ? `
+      <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="border-collapse:collapse;background:#F8FAFC;border:1px solid #E2E8F0;border-radius:10px;margin:0 0 18px 0;font-size:13px;">
+        <tr><td style="padding:8px 12px;color:#64748B;width:34%;">Admin Name</td><td style="padding:8px 12px;color:#0F172A;font-weight:700;">${targetName}</td></tr>
+        <tr><td style="padding:8px 12px;color:#64748B;">Admin Email</td><td style="padding:8px 12px;color:#0F172A;font-weight:700;">${targetEmail}</td></tr>
+        <tr><td style="padding:8px 12px;color:#64748B;">Admin ID</td><td style="padding:8px 12px;color:#0F172A;font-weight:700;">${targetId}</td></tr>
+        <tr><td style="padding:8px 12px;color:#64748B;">Campus Hub</td><td style="padding:8px 12px;color:#0F172A;font-weight:700;">${targetCampus}</td></tr>
+      </table>
+    ` : ''}
     <div style="background-color: #F0F4FF; border: 2px dashed #002B7F; font-size: 32px; font-weight: 800; letter-spacing: 8px; text-align: center; padding: 18px; border-radius: 12px; color: #002B7F; margin: 0 0 20px 0;">
-      ${code}
+      ${safeCode}
     </div>
     <div style="text-align: center; margin: 24px 0 20px 0;">
       <a href="${adminUrl}" target="_blank" style="display: inline-block; background-color: #002B7F; color: #FFFFFF; font-size: 14px; font-weight: bold; text-decoration: none; padding: 12px 28px; border-radius: 10px;">
@@ -441,12 +472,38 @@ async function sendAdminPasswordResetEmail(toEmail, code, req = null) {
       </a>
     </div>
     <p style="font-size: 13px; color: #64748B; margin: 0 0 14px 0; line-height: 1.5;">
-      <strong>Valid for 30 minutes.</strong> Click the button above or visit <a href="${adminUrl}" style="color: #002B7F; font-weight: bold;">${adminUrl}</a> and enter this code along with your new password.
+      <strong>Valid for 10 minutes.</strong> ${isRootRecovery
+        ? 'Verify this request with the administrator before sharing the code.'
+        : `Click the button above or visit <a href="${adminUrl}" style="color: #002B7F; font-weight: bold;">${adminUrl}</a> and enter this code along with your new password.`}
     </p>
   `;
 
-  const html = buildEmailLayout(bodyContent, `Your admin reset code is ${code}`, adminUrl);
+  const html = buildEmailLayout(bodyContent, `Admin reset verification code: ${safeCode}`, adminUrl);
   return sendMail(toEmail, subject, text, html);
+}
+
+/**
+ * Sends a non-credential onboarding notification when a new administrator is created.
+ */
+async function sendAdminAccountCreatedEmail(newAdmin, createdByAdmin, rootAdminEmail, req = null) {
+  if (!newAdmin?.email) return { ok: false, skipped: true };
+  const adminUrl = getAdminBaseUrl(req);
+  return sendTransactionalNotification({
+    toEmail: newAdmin.email,
+    greeting: newAdmin.name || 'Administrator',
+    subject: '[TradeLink Admin] Administrator Account Provisioned',
+    headline: 'Your TradeLink Administrator Account is Ready',
+    message: `An administrator account has been created for you by ${createdByAdmin?.name || 'Campus Administration'}. Sign in at the Administration Portal using your email or Admin ID. For security, any future password reset codes will be routed to the Root Administrator (${rootAdminEmail}).`,
+    ctaLabel: 'Open Administration Portal',
+    ctaUrl: adminUrl,
+    details: [
+      { label: 'Admin Email', value: newAdmin.email },
+      { label: 'Admin ID', value: String(newAdmin.student_id || '') },
+      { label: 'Campus Hub', value: newAdmin.campus || 'UC Main' },
+      { label: 'Password Recovery Email', value: rootAdminEmail }
+    ],
+    req
+  });
 }
 
 /**
@@ -934,6 +991,7 @@ module.exports = {
   sendPasswordResetApprovedEmail,
   sendPasswordResetRejectedEmail,
   sendAdminPasswordResetEmail,
+  sendAdminAccountCreatedEmail,
   sendPasswordResetEmail: sendPasswordResetDirectEmail,
   sendOrderPlacedBuyerEmail,
   sendNewOrderSellerEmail,

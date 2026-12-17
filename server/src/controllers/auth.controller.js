@@ -253,23 +253,19 @@ const refreshToken = asyncHandler(async (req, res, next) => {
   }
 
   let decoded;
-  const verifyOptions = { issuer: 'tradelink-api' };
+  const verifyOptions = { issuer: 'tradelink-api', audience: 'tradelink-client' };
   try {
     decoded = jwt.verify(token, env.jwt.refreshSecret, verifyOptions);
   } catch (err) {
-    if (env.jwt.adminRefreshSecret) {
-      try {
-        decoded = jwt.verify(token, env.jwt.adminRefreshSecret, verifyOptions);
-      } catch (adminErr) {
-        return next(new AppError('Invalid or expired refresh token. Please log in again.', 401));
-      }
-    } else {
-      return next(new AppError('Invalid or expired refresh token. Please log in again.', 401));
-    }
+    return next(new AppError('Invalid or expired refresh token. Please log in again.', 401));
+  }
+
+  if (decoded.tokenType === 'admin' || decoded.role === 'admin') {
+    return next(new AppError('Administrator sessions must refresh via the Administration Portal.', 403));
   }
 
   const user = await db('users').where({ id: decoded.userId }).first();
-  if (!user || user.is_banned) {
+  if (!user || user.is_banned || user.role === 'admin') {
     return next(new AppError('User account invalid or suspended.', 401));
   }
 
@@ -405,7 +401,7 @@ const verifyResetCode = asyncHandler(async (req, res, next) => {
 
   const cleanEmail = email.toLowerCase().trim();
   const user = await db('users').whereRaw('LOWER(email) = ?', [cleanEmail]).first();
-  if (!user) {
+  if (!user || user.role === 'admin') {
     return next(new AppError('Invalid email or verification code.', 400));
   }
 
@@ -456,7 +452,7 @@ const resetPassword = asyncHandler(async (req, res, next) => {
 
   const cleanEmail = email.toLowerCase().trim();
   const user = await db('users').whereRaw('LOWER(email) = ?', [cleanEmail]).first();
-  if (!user) {
+  if (!user || user.role === 'admin') {
     return next(new AppError('Invalid email or verification code.', 400));
   }
 

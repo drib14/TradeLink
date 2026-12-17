@@ -96,9 +96,39 @@ export const adminService = {
     return res.data?.auditLogs || [];
   },
 
-  async getAllUsers(page = 1, limit = 50) {
-    const res = await api.get('/admin/users', { page, limit });
+  async getAllUsers(page = 1, limit = 100, params?: { role?: string; campus?: string; search?: string }) {
+    const res = await api.get('/admin/users', { page, limit, ...params });
     return res.data?.users || [];
+  },
+
+  async getAdmins(page = 1, limit = 100, params?: { search?: string; status?: string }) {
+    const res = await api.get('/admin/admins', { page, limit, ...params });
+    return res.data || { admins: [], rootAdminEmail: 'uc.tradelink@gmail.com', total: 0 };
+  },
+
+  async createAdmin(data: { name: string; email: string; adminId?: string; password: string; campus: string; department?: string }) {
+    const res = await api.post('/admin/admins', data);
+    return res.data?.admin;
+  },
+
+  async sendAdminResetCode(id: string) {
+    const res = await api.post(`/admin/admins/${id}/send-reset-code`, {});
+    return res;
+  },
+
+  async getSummaryReport(params?: { startDate?: string; endDate?: string; campus?: string }) {
+    const res = await api.get('/admin/reports/summary', params);
+    return res.data;
+  },
+
+  async getDetailsReport(params?: { dataset?: string; startDate?: string; endDate?: string; campus?: string; status?: string; limit?: number }) {
+    const res = await api.get('/admin/reports/details', params);
+    return res.data;
+  },
+
+  async auditReportExport(data: { reportType: 'dashboard' | 'summary' | 'details'; format: 'pdf' | 'csv'; dataset?: string; rowCount?: number; filters?: Record<string, any> }) {
+    const res = await api.post('/admin/reports/audit-export', data);
+    return res;
   },
 
   async banUser(id: string, reason: string) {

@@ -20,8 +20,10 @@ const PREFIXES = {
 
 const ALL_PREFIXES = Object.values(PREFIXES);
 
-// Key derived from server secret (cookieSecret or dedicated fallback)
-const SECRET_SEED = env.cookieSecret || 'tradelink-campus-id-secret-salt-2026';
+// Key derived from server secret (cookieSecret; never use a static fallback in production)
+const SECRET_SEED = env.cookieSecret || (!env.isProduction ? 'tradelink-dev-id-secret-salt' : (() => {
+  throw new Error('[CRITICAL SECURITY ERROR] COOKIE_SECRET is required in production for ID hashing.');
+})());
 const CIPHER_KEY = crypto.createHash('sha256').update(SECRET_SEED).digest();
 const LEGACY_SALT_PRIME = 0x5a;
 

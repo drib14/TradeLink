@@ -1,3 +1,5 @@
+const { isRootAdmin, getRootAdminEmail } = require('../utils/adminRoles');
+
 /**
  * User Serializer
  * Returns sanitized, normalized camelCase student profile
@@ -45,6 +47,14 @@ function serializeUser(user, options = {}) {
     base.bannedAt = user.banned_at || user.bannedAt || null;
     base.warningsCount = user.warnings_count ?? user.warningsCount ?? 0;
     base.verificationRejectionReason = user.rejection_reason || user.verification_rejection_reason || user.rejectionReason || null;
+    if (isAdmin) {
+      const rootFlag = isRootAdmin(user);
+      base.isRootAdmin = rootFlag;
+      base.createdByAdminId = user.created_by_admin_id || user.createdByAdminId || null;
+      base.createdByAdminName = user.created_by_admin_name || user.createdByAdminName || null;
+      base.passwordRecoveryTarget = rootFlag ? (user.email || getRootAdminEmail()) : getRootAdminEmail();
+      base.lockedUntil = user.locked_until || user.lockedUntil || null;
+    }
   }
 
   return base;
