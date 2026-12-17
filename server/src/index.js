@@ -127,10 +127,14 @@ app.use(errorHandler);
 const io = initializeSocket(server);
 app.set('io', io);
 
-// 13. Start HTTP + Socket Server (Only when run directly, not when required by tests)
+// 13. Start HTTP + Socket Server (Only when invoked via server entry points, not when required by tests)
 const HOST = env.host || '0.0.0.0';
 const PORT = env.port;
-if (require.main === module) {
+let shutdownHandlersRegistered = false;
+
+function startServer() {
+  if (server.listening) return server;
+
   server.listen(PORT, HOST, async () => {
     logger.info('=======================================================');
     logger.info(`TradeLink Server listening on ${HOST}:${PORT} [${env.env}]`);
@@ -157,28 +161,37 @@ if (require.main === module) {
     }
   });
 
-  // Graceful Shutdown
-  const shutdown = () => {
-    logger.info('Shutting down TradeLink server gracefully...');
+  if (!shutdownHandlersRegistered) {
+    shutdownHandlersRegistered = true;
+    // Graceful Shutdown
+    const shutdown = () => {
+      logger.info('Shutting down TradeLink server gracefully...');
 
-    // Force exit after 10 seconds if connections don't close cleanly
-    const forceTimeout = setTimeout(() => {
-      logger.warn('Forcing shutdown after 10s timeout.');
-      process.exit(1);
-    }, 10000);
-    forceTimeout.unref();
+      // Force exit after 10 seconds if connections don't close cleanly
+      const forceTimeout = setTimeout(() => {
+        logger.warn('Forcing shutdown after 10s timeout.');
+        process.exit(1);
+      }, 10000);
+      forceTimeout.unref();
 
-    server.close(async () => {
-      logger.info('HTTP server closed.');
-      await db.destroy();
-      logger.info('Database connections closed.');
-      process.exit(0);
-    });
-  };
+      server.close(async () => {
+        logger.info('HTTP server closed.');
+        await db.destroy();
+        logger.info('Database connections closed.');
+        process.exit(0);
+      });
+    };
 
-  process.on('SIGTERM', shutdown);
-  process.on('SIGINT', shutdown);
+    process.on('SIGTERM', shutdown);
+    process.on('SIGINT', shutdown);
+  }
+
+  return server;
 }
 
-module.exports = { app, server, io };
+if (require.main === module) {
+  startServer();
+}
+
+module.exports = { app, server, io, startServer };
 
