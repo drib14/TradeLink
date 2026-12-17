@@ -309,35 +309,67 @@ CREATE TABLE `transactions` (
   INDEX `idx_tx_created` (`created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+
 -- ----------------------------------------------------------------------------
 -- 9. CONVERSATIONS TABLE
 -- ----------------------------------------------------------------------------
+
 CREATE TABLE `conversations` (
   `id` VARCHAR(36) NOT NULL PRIMARY KEY,
   `listing_id` VARCHAR(36) DEFAULT NULL,
   `flash_request_id` VARCHAR(36) DEFAULT NULL,
   `user_one_id` VARCHAR(36) NOT NULL,
   `user_two_id` VARCHAR(36) NOT NULL,
+
   `last_message` TEXT DEFAULT NULL,
   `last_message_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+    ON UPDATE CURRENT_TIMESTAMP,
 
-  `conversation_key` VARCHAR(160) GENERATED ALWAYS AS (
-    CONCAT(`user_one_id`, ':', `user_two_id`, ':', COALESCE(`listing_id`, 'none'), ':', COALESCE(`flash_request_id`, 'none'))
-  ) STORED,
+  -- Normal column populated by the backend.
+  `conversation_key` VARCHAR(160) NOT NULL,
 
-  FOREIGN KEY (`listing_id`) REFERENCES `listings` (`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`flash_request_id`) REFERENCES `flash_requests` (`id`) ON DELETE SET NULL,
-  FOREIGN KEY (`user_one_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
-  FOREIGN KEY (`user_two_id`) REFERENCES `users` (`id`) ON DELETE CASCADE,
+  CONSTRAINT `fk_conversations_listing`
+    FOREIGN KEY (`listing_id`)
+    REFERENCES `listings` (`id`)
+    ON DELETE SET NULL,
+
+  CONSTRAINT `fk_conversations_flash_request`
+    FOREIGN KEY (`flash_request_id`)
+    REFERENCES `flash_requests` (`id`)
+    ON DELETE SET NULL,
+
+  CONSTRAINT `fk_conversations_user_one`
+    FOREIGN KEY (`user_one_id`)
+    REFERENCES `users` (`id`)
+    ON DELETE CASCADE,
+
+  CONSTRAINT `fk_conversations_user_two`
+    FOREIGN KEY (`user_two_id`)
+    REFERENCES `users` (`id`)
+    ON DELETE CASCADE,
+
   UNIQUE KEY `uk_conv_key` (`conversation_key`),
-  INDEX `idx_conv_user_one_last` (`user_one_id`, `last_message_at`),
-  INDEX `idx_conv_user_two_last` (`user_two_id`, `last_message_at`),
+
+  CONSTRAINT `chk_conversation_different_users`
+    CHECK (`user_one_id` <> `user_two_id`),
+
+  INDEX `idx_conv_user_one_last`
+    (`user_one_id`, `last_message_at`),
+
+  INDEX `idx_conv_user_two_last`
+    (`user_two_id`, `last_message_at`),
+
   INDEX `idx_conv_listing` (`listing_id`),
   INDEX `idx_conv_flash` (`flash_request_id`),
   INDEX `idx_conv_last_message_at` (`last_message_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+) ENGINE=InnoDB
+  DEFAULT CHARSET=utf8mb4
+  COLLATE=utf8mb4_unicode_ci;
+
 
 -- ----------------------------------------------------------------------------
 -- 10. MESSAGES TABLE (With Media Attachments & Direct Context Links)
